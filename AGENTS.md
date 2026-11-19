@@ -14,7 +14,7 @@ renderer.
 
 | Command               | What it does                                                              |
 | --------------------- | ------------------------------------------------------------------------- |
-| `pnpm check`          | Everything CI runs, in order. Run it before handing work back.            |
+| `pnpm check`          | Everything CI runs, in order. `.claude/hooks/pre-commit` runs it.         |
 | `pnpm test`           | vitest (`src/**/*.test.ts`)                                               |
 | `pnpm lint`           | oxlint with the vendored anti-slop rules                                  |
 | `pnpm typecheck`      | `tsc --noEmit`                                                            |
@@ -23,6 +23,8 @@ renderer.
 | `pnpm check:pkg`      | publint + are-the-types-wrong on the packed tarball                       |
 | `pnpm format`         | prettier (no semicolons, single quotes, width 120)                        |
 | `pnpm release`        | Release `## Unreleased`: version, check, tag, push, watch npm — see below |
+
+`.claude/hooks/pre-commit` runs the checks on `git commit`.
 
 The anti-slop rules are vendored in `tools/oxlint/anti-slop`; its `UPSTREAM.md` records the source commit and the two
 places ichno's configuration departs from it. Fix what they report instead of disabling them. A type assertion that has
@@ -45,9 +47,9 @@ them — a consumer importing the core must never pull in zod or React. No canva
 
 `site/` is the landing page and the editor playground (`/playground`) — a private Next.js app in the pnpm workspace
 that consumes the built `dist/` through `ichno: workspace:*`, like any app would. It is never published. `pnpm check`
-only formats it; after changing it run `pnpm --filter ichno-site build`, which builds the library, then type-checks
-and builds the site. Its demo documents are parsed with the schema at build time, so a library change that breaks
-them fails that build.
+only formats it; `pnpm --filter ichno-site build` builds the library, then type-checks and builds the site, and
+`.claude/hooks/pre-commit` runs it too. Its demo documents are parsed with the schema at build time, so a
+library change that breaks them fails that build.
 
 Adding an entry point means three edits together: `entry` in `tsdown.config.ts`, `exports` in `package.json`, and a
 section in `README.md`. Client directories must also be listed in the babel `include` of `tsdown.config.ts` **and** in
@@ -96,8 +98,8 @@ compiler expects:
 - No `useMemo`, `useCallback` or `memo` — the compiler memoizes.
 - No arrow functions as default parameter values (`label = (z) => z.id`) — the compiler abandons the whole component.
   Hoist the default to a module-level function.
-- After touching `src/react/client` or `src/editor`, run `pnpm check:compiler`. A bailout is silent in the build
-  otherwise.
+- A bailout is silent in the build; `pnpm check:compiler`, part of `pnpm check`, is what catches one in
+  `src/react/client` or `src/editor`.
 - Declare a function before anything that calls it during render or from another function in the same component —
   a reference to one declared further down can make the compiler give up the whole component.
 - The compiler keeps one cache per component or hook, and a value handed to a function it cannot see into shares a
