@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "pnpm --filter ichno build && next dev",
+    "dev": "pnpm --filter ichno build && portless run --name ichno next dev",
     "build": "pnpm --filter ichno build && next build",
     "start": "next start",
     "typecheck": "next typegen && tsc --noEmit"
