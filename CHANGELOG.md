@@ -4,6 +4,19 @@ All notable changes to this package. Versions follow semver; before 1.0 a breaki
 
 ## Unreleased
 
+- Walls curve round their corners the way fences join: `seatPlan.wallBendsOf(plan, radius)` finds every point where
+  exactly two runs of wall meet — a corner of one wall, or two walls' ends touching or stopping within half a
+  thickness of each other (they meet where their centre lines cross) — and curves the centre line through it; three
+  or more runs meeting, or a wall ending against another's side, stay as they are. A corner between long walls curves
+  along a circle taking `radius` of wall each side (a right angle turns by that radius, a gentler turn wider). Corners
+  joined by edges shorter than three radii — a round wall drawn in pieces — become one uniform cubic B-spline through
+  the run, with continuous curvature and nothing straight between corners, starting `radius` along the long walls at
+  its ends without a kink. Nothing is stored. `wallOutlineOf(wall, bends)` paints a wall's curves,
+  `seatPlan.roomFloorOf(room, bends)` curves a room's floor to match, and `SeatMap.Content` does both with
+  `wallRadius`.
+- Walls round the outside of every turn: `wallOutlineOf` follows a circle half the thickness out round the corner
+  point instead of a mitre; the inside of the turn stays a sharp corner.
+
 ## 0.4.0 — 2026-12-13
 
 Breaking — a tap on a wall selects the edge under it, not the whole wall.

@@ -34,13 +34,16 @@ import {
   openingAt as openingAtOf,
   openingShapesOf,
   roomAt as roomAtOf,
+  roomFloorOf,
   roomsOf as roomsOfWalls,
+  wallBendsOf as wallBendsOfWalls,
   wallBoundsOf,
   wallEdgeAt,
   wallEdgesOf,
   wallOutlineOf,
   wallsBoundsOf,
   type OpeningShape,
+  type WallBend,
 } from './walls'
 
 // Seat plan geometry — zod-free so client bundles (seat pickers, viewers) never pull the schema in.
@@ -96,12 +99,14 @@ export const seatPlan = {
   wallEdgesOf,
   wallEdgeAt,
   wallOutlineOf,
+  wallBendsOf,
   wallBoundsOf,
   wallsInRect,
   openingsOf,
   openingAt,
   roomsOf,
   roomAt,
+  roomFloorOf,
   areaOf,
   nextPlaceId,
   nextObjectId,
@@ -209,6 +214,12 @@ function openingAt(
 // across a room makes two; an open wall's end within a wall's half thickness of another meets it.
 function roomsOf(plan: Pick<SeatPlan, 'walls'>): Room[] {
   return roomsOfWalls(plan.walls)
+}
+
+// Every corner where the plan's walls turn, curved by `radius` and keyed by wall id — see `WallBend`. Pass a wall's
+// list to `wallOutlineOf` and the map to `roomFloorOf` to draw them; `SeatMap.Content` does with `wallRadius`.
+function wallBendsOf(plan: Pick<SeatPlan, 'walls'>, radius: number): Map<string, WallBend[]> {
+  return wallBendsOfWalls(plan.walls, radius)
 }
 
 // The innermost room around a point, or null outside every room. Pass the rooms when you have them already.

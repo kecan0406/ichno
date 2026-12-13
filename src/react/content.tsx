@@ -39,6 +39,10 @@ type ContentProps<S extends string> = {
   region?: PlanRect
   scale?: number
   minLabelPx?: number
+  // Curve the walls round every corner where two runs meet — inside one wall or where two walls' ends touch — over
+  // this much wall on either side (plan units; a right angle's radius), the rooms' floors with them. None or 0 draws
+  // corners sharp.
+  wallRadius?: number
 }
 
 // The whole plan in drawing order — sections, the floors of the rooms the walls close, the walls, then every object
@@ -65,6 +69,7 @@ function ContentOf<S extends string>({
   region,
   scale,
   minLabelPx = MIN_LABEL_PX,
+  wallRadius = 0,
 }: ContentProps<S>) {
   const readable = (fontSize: number) => scale === undefined || fontSize * scale >= minLabelPx
   const selectedSet = new Set(selected)
@@ -74,6 +79,7 @@ function ContentOf<S extends string>({
   const invalidSet = new Set(invalid)
   const groups = new Map(plan.groups.map((group) => [group.id, group]))
   const labeled = seatPlan.showsSectionLabels(plan)
+  const bends = seatPlan.wallBendsOf(plan, wallRadius)
 
   return (
     <>
@@ -85,11 +91,11 @@ function ContentOf<S extends string>({
         />
       ))}
       {seatPlan.roomsOf(plan).map((room, i) => (
-        <RoomPart key={i} room={room} />
+        <RoomPart key={i} room={{ ...room, points: seatPlan.roomFloorOf(room, bends) }} />
       ))}
       {plan.walls.map((wall) =>
         region && !intersects(seatPlan.wallBoundsOf(wall), region) ? null : (
-          <WallPart key={wall.id} wall={wall} selected={selectedSet.has(wall.id)} />
+          <WallPart key={wall.id} wall={wall} selected={selectedSet.has(wall.id)} bends={bends.get(wall.id)} />
         ),
       )}
       {plan.objects.map((object) => {

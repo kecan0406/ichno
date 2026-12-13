@@ -119,6 +119,24 @@ describe('wallOutlineOf', () => {
     expect(seatPlan.wallBoundsOf(room('w1', rect(0, 0, 400, 300)))).toEqual({ x: -6, y: -6, w: 412, h: 312 })
   })
 
+  it('rounds the outside of a turn and keeps the inside a sharp corner', () => {
+    const [ring] = seatPlan.wallOutlineOf(
+      line('w1', [
+        { x: 0, y: 0 },
+        { x: 200, y: 0 },
+        { x: 200, y: 200 },
+      ]),
+    )
+
+    const corner = { x: 200, y: 0 }
+    const near = ring!.filter((p) => Math.hypot(p.x - corner.x, p.y - corner.y) < 10)
+    const round = near.filter((p) => Math.abs(Math.hypot(p.x - corner.x, p.y - corner.y) - 6) < 1e-9)
+
+    expect(round.length).toBeGreaterThan(2)
+    expect(round.every((p) => p.x >= corner.x - 1e-9 && p.y <= corner.y + 1e-9)).toBe(true)
+    expect(near).toContainEqual({ x: 194, y: 6 })
+  })
+
   it('runs a free end half the thickness past its point', () => {
     expect(
       seatPlan.wallBoundsOf(
@@ -155,6 +173,205 @@ describe('wallOutlineOf', () => {
   it('opens a closed wall into one piece round its corners', () => {
     const wall = room('w1', rect(0, 0, 400, 300), { openings: [{ edge: 1, at: 100, width: 92 }] })
     expect(seatPlan.wallOutlineOf(wall)).toHaveLength(1)
+  })
+})
+
+describe('wallBendsOf', () => {
+  const corner = [
+    { x: 0, y: 0 },
+    { x: 200, y: 0 },
+    { x: 200, y: 200 },
+  ]
+
+  const bendsOf = (walls: Wall[], radius = 50) => seatPlan.wallBendsOf({ walls }, radius)
+
+  const onCircle = (points: readonly PlanPoint[], centre: PlanPoint, r: number) =>
+    points.every((q) => Math.abs(Math.hypot(q.x - centre.x, q.y - centre.y) - r) < 1e-9)
+
+  it('curves the centre line round a corner of one wall by the radius', () => {
+    const [bend] = bendsOf([line('w1', corner)]).get('w1')!
+
+    expect(bend?.part).toBe('whole')
+    expect(bend?.arc[0]!.x).toBeCloseTo(150)
+    expect(bend?.arc.at(-1)!.y).toBeCloseTo(50)
+    expect(onCircle(bend!.arc, { x: 150, y: 50 }, 50)).toBe(true)
+  })
+
+  it('curves where two walls meet end to end the same as one wall turning, half each', () => {
+    const bends = bendsOf([line('a', corner.slice(0, 2)), line('b', corner.slice(1))])
+    const [into] = bends.get('a')!
+    const [out] = bends.get('b')!
+
+    expect([into?.part, out?.part]).toEqual(['in', 'out'])
+    expect(into?.arc[0]!.x).toBeCloseTo(150)
+    expect(into?.arc.at(-1)).toEqual(out?.arc[0])
+    expect(out?.arc.at(-1)!.y).toBeCloseTo(50)
+    expect(onCircle([...into!.arc, ...out!.arc], { x: 150, y: 50 }, 50)).toBe(true)
+  })
+
+  it('joins two walls whose ends only come close, at the corner their centre lines make', () => {
+    const bends = bendsOf([
+      line('a', [
+        { x: 0, y: 0 },
+        { x: 197, y: 0 },
+      ]),
+      line('b', [
+        { x: 200, y: 4 },
+        { x: 200, y: 200 },
+      ]),
+    ])
+
+    expect(bends.get('a')![0]?.at).toEqual({ x: 200, y: 0 })
+    expect(bends.get('a')![0]?.arc[0]!.x).toBeCloseTo(150)
+    expect(bends.get('b')![0]?.arc.at(-1)!.y).toBeCloseTo(50)
+  })
+
+  it('leaves ends further apart than half a thickness alone', () => {
+    const bends = bendsOf([
+      line('a', [
+        { x: 0, y: 0 },
+        { x: 190, y: 0 },
+      ]),
+      line('b', [
+        { x: 200, y: 10 },
+        { x: 200, y: 200 },
+      ]),
+    ])
+
+    expect(bends.size).toBe(0)
+  })
+
+  it('joins two walls whichever way round they were drawn', () => {
+    const bends = bendsOf([line('a', corner.slice(0, 2)), line('b', corner.slice(1).reverse())])
+
+    expect(bends.get('b')![0]?.part).toBe('in')
+    expect(bends.get('b')![0]?.arc.at(-1)).toEqual(bends.get('a')![0]?.arc.at(-1))
+  })
+
+  it('leaves three runs meeting as they are', () => {
+    const bends = bendsOf([
+      line('a', corner),
+      line('b', [
+        { x: 200, y: 0 },
+        { x: 400, y: 0 },
+      ]),
+    ])
+
+    expect(bends.size).toBe(0)
+  })
+
+  it('leaves a wall ending against the side of another as it is', () => {
+    const bends = bendsOf([
+      line('a', [
+        { x: 0, y: 0 },
+        { x: 400, y: 0 },
+      ]),
+      line('b', [
+        { x: 200, y: 0 },
+        { x: 200, y: 200 },
+      ]),
+    ])
+
+    expect(bends.size).toBe(0)
+  })
+
+  it('curves a gentler turn over the same length of wall, wider', () => {
+    const [bend] = bendsOf([
+      line('w1', [
+        { x: 0, y: 0 },
+        { x: 200, y: 0 },
+        { x: 400, y: 200 },
+      ]),
+    ]).get('w1')!
+
+    const r = 50 / Math.tan(Math.PI / 8)
+
+    expect(bend?.arc[0]!.x).toBeCloseTo(150)
+    expect(onCircle(bend!.arc, { x: 150, y: r }, r)).toBe(true)
+  })
+
+  it('takes no more than half of a short edge on that side, and stops short of an opening', () => {
+    const short = [
+      { x: 0, y: 0 },
+      { x: 60, y: 0 },
+      { x: 60, y: 200 },
+    ]
+
+    const [bend] = bendsOf([line('w1', short)]).get('w1')!
+
+    expect(bend?.arc[0]!.x).toBeCloseTo(30)
+    expect(bend?.arc.at(-1)!.y).toBeCloseTo(50)
+
+    const [opened] = bendsOf([line('w1', corner, { openings: [{ edge: 1, at: 20, width: 90 }] })]).get('w1')!
+
+    expect(opened?.arc.at(-1)!.y).toBeCloseTo(20)
+  })
+
+  it('curves a round wall drawn in short pieces from the middle of each edge to the next, with nothing straight between', () => {
+    const steps = [
+      { x: 0, y: 0 },
+      { x: 50, y: 0 },
+      { x: 100, y: 50 },
+      { x: 100, y: 100 },
+      { x: 50, y: 150 },
+      { x: 0, y: 150 },
+    ]
+
+    const bends = bendsOf([line('w1', steps)], 30).get('w1')!
+
+    expect(bends).toHaveLength(4)
+    bends.slice(1).forEach((bend, i) => {
+      const previous = bends[i]!.arc.at(-1)!
+      expect(Math.hypot(bend.arc[0]!.x - previous.x, bend.arc[0]!.y - previous.y)).toBeLessThan(1e-9)
+    })
+  })
+
+  it('starts a round wall drawn in pieces a radius along the straight it leaves, still heading along it', () => {
+    const bends = bendsOf(
+      [
+        line('w1', [
+          { x: -200, y: 0 },
+          { x: 50, y: 0 },
+          { x: 100, y: 50 },
+          { x: 100, y: 100 },
+          { x: 50, y: 150 },
+          { x: -200, y: 150 },
+        ]),
+      ],
+      30,
+    ).get('w1')!
+
+    const [start, next] = bends[0]!.arc
+
+    expect(start!.x).toBeCloseTo(20)
+    expect(start!.y).toBeCloseTo(0)
+    expect(Math.abs(next!.y - start!.y) / Math.abs(next!.x - start!.x)).toBeLessThan(0.01)
+    expect(bends.at(-1)!.arc.at(-1)!.x).toBeCloseTo(20)
+  })
+
+  it('draws the band and the floor of a room round the same curves', () => {
+    const walls = [room('w1', rect(0, 0, 400, 300))]
+    const bends = bendsOf(walls)
+    const [outer] = seatPlan.wallOutlineOf(walls[0]!, bends.get('w1'))
+    const floor = seatPlan.roomFloorOf(seatPlan.roomsOf({ walls })[0]!, bends)
+
+    const near = (points: readonly PlanPoint[], r: number) =>
+      points.some((q) => Math.abs(Math.hypot(q.x - 50, q.y - 50) - r) < 1e-9 && q.x < 50 && q.y < 50)
+
+    expect(near(outer!, 56) || near(outer!, 44)).toBe(true)
+    expect(near(floor, 50)).toBe(true)
+  })
+
+  it('draws two walls meeting at a corner without a cap between them', () => {
+    const walls = [line('a', corner.slice(0, 2)), line('b', corner.slice(1))]
+    const bends = bendsOf(walls)
+    const [ring] = seatPlan.wallOutlineOf(walls[0]!, bends.get('a'))
+
+    expect(Math.max(...ring!.map((q) => q.x))).toBeLessThan(200)
+  })
+
+  it('curves nothing without a radius', () => {
+    expect(bendsOf([line('w1', corner)], 0).size).toBe(0)
   })
 })
 

@@ -29,7 +29,7 @@ export {
   type WallOpening,
 } from './core/types'
 
-export type { OpeningShape, WallEdge } from './core/walls'
+export type { OpeningShape, WallBend, WallEdge } from './core/walls'
 
 export { upgradeSeatPlan, type PlanObjectV2, type SeatPlanV1, type SeatPlanV2 } from './core/legacy'
 
