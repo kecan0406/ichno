@@ -4,6 +4,8 @@ All notable changes to this package. Versions follow semver; before 1.0 a breaki
 
 ## Unreleased
 
+## 0.4.1 — 2026-12-13
+
 - Walls curve round their corners the way fences join: `seatPlan.wallBendsOf(plan, radius)` finds every point where
   exactly two runs of wall meet — a corner of one wall, or two walls' ends touching or stopping within half a
   thickness of each other (they meet where their centre lines cross) — and curves the centre line through it; three
