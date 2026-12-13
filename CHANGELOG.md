@@ -4,6 +4,8 @@ All notable changes to this package. Versions follow semver; before 1.0 a breaki
 
 ## Unreleased
 
+## 0.4.0 — 2026-12-13
+
 Breaking — a tap on a wall selects the edge under it, not the whole wall.
 
 - `ichno/editor`: a tap on a wall selects the edge under it — `EditorSelection` for a wall takes an optional `edge`,
