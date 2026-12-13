@@ -14,6 +14,8 @@ All notable changes to this package. Versions follow semver; before 1.0 a breaki
   its ends without a kink. Nothing is stored. `wallOutlineOf(wall, bends)` paints a wall's curves,
   `seatPlan.roomFloorOf(room, bends)` curves a room's floor to match, and `SeatMap.Content` does both with
   `wallRadius`.
+- `seatPlan.roomsOf`: a room closed by two walls' ends that only come close takes its corner where their centre lines
+  cross — the point `wallBendsOf` curves round — instead of where each end lands on the other wall.
 - Walls round the outside of every turn: `wallOutlineOf` follows a circle half the thickness out round the corner
   point instead of a mitre; the inside of the turn stays a sharp corner.
 

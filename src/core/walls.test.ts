@@ -370,6 +370,124 @@ describe('wallBendsOf', () => {
     expect(Math.max(...ring!.map((q) => q.x))).toBeLessThan(200)
   })
 
+  it('finds the same curves whatever order the walls of a round run come in', () => {
+    const short = line('s', [
+      { x: 200, y: 0 },
+      { x: 220, y: 20 },
+    ])
+
+    const before = line('a', [
+      { x: 0, y: 0 },
+      { x: 200, y: 0 },
+    ])
+
+    const after = line('b', [
+      { x: 220, y: 20 },
+      { x: 220, y: 220 },
+    ])
+
+    const parts = (walls: Wall[]) =>
+      [...bendsOf(walls, 30)].flatMap(([id, list]) => list.map((bend) => `${id}${bend.point}${bend.part}`)).sort()
+
+    expect(parts([short, before, after])).toEqual(['a1in', 'b0out', 's0out', 's1in'])
+    expect(parts([before, short, after])).toEqual(parts([short, before, after]))
+  })
+
+  it('curves the floor of a room closed by ends that only come close where its walls curve', () => {
+    const walls = [
+      line('a', [
+        { x: 0, y: 0 },
+        { x: 197, y: 0 },
+      ]),
+      line('b', [
+        { x: 200, y: 4 },
+        { x: 200, y: 300 },
+        { x: 0, y: 300 },
+        { x: 0, y: 0 },
+      ]),
+    ]
+
+    const [found] = seatPlan.roomsOf({ walls })
+    const floor = seatPlan.roomFloorOf(found!, bendsOf(walls))
+
+    expect(found?.points).toContainEqual({ x: 200, y: 0 })
+    expect(floor.some((q) => q.x > 150 && q.x < 200 && q.y > 0 && q.y < 50)).toBe(true)
+  })
+
+  it('curves a corner whose point is repeated, and the corner where a closed wall repeats its first point', () => {
+    const repeated = line('r', [corner[0]!, corner[1]!, corner[1]!, corner[2]!])
+    const closed = room('c', [...rect(0, 0, 200, 200), { x: 0, y: 0 }])
+
+    expect(
+      bendsOf([repeated])
+        .get('r')
+        ?.map((bend) => bend.part),
+    ).toEqual(['whole'])
+    expect(
+      bendsOf([closed])
+        .get('c')
+        ?.every((bend) => bend.part === 'whole'),
+    ).toBe(true)
+    expect(
+      seatPlan
+        .wallOutlineOf(closed, bendsOf([closed]).get('c'))
+        .flat()
+        .some((q) => q.x === -6 && q.y === -6),
+    ).toBe(false)
+  })
+
+  it('leaves near ends that cross far off, nearly parallel, alone', () => {
+    const turn = (178 * Math.PI) / 180
+
+    const bends = bendsOf([
+      line('a', [
+        { x: 0, y: 0 },
+        { x: 200, y: 0 },
+      ]),
+      line('b', [
+        { x: 203, y: 3 },
+        { x: 203 + 200 * Math.cos(turn), y: 3 + 200 * Math.sin(turn) },
+      ]),
+    ])
+
+    expect(bends.size).toBe(0)
+  })
+
+  it('stops a curve short of an opening measured from where the walls meet, not from the wall end past it', () => {
+    const walls = [
+      line('a', [
+        { x: 0, y: 0 },
+        { x: 200, y: 0 },
+      ]),
+      line(
+        'b',
+        [
+          { x: 200, y: -4 },
+          { x: 200, y: 200 },
+        ],
+        { openings: [{ edge: 0, at: 2, width: 90, role: 'door' }] },
+      ),
+    ]
+
+    expect(bendsOf(walls, 30).size).toBe(0)
+  })
+
+  it('curves a jog shorter than the wall is thick', () => {
+    const bends = bendsOf(
+      [
+        line('w', [
+          { x: 0, y: 0 },
+          { x: 200, y: 0 },
+          { x: 200, y: 5 },
+          { x: 400, y: 5 },
+        ]),
+      ],
+      30,
+    )
+
+    expect(bends.get('w')?.map((bend) => bend.point)).toEqual([1, 2])
+  })
+
   it('curves nothing without a radius', () => {
     expect(bendsOf([line('w1', corner)], 0).size).toBe(0)
   })

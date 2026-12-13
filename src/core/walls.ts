@@ -154,26 +154,14 @@ export function wallBendsOf(walls: readonly Wall[], radius: number): Map<string,
   const bends = new Map<string, WallBend[]>()
 
   if (radius <= 0) return bends
-  const nodes = new Map<string, Arm[]>()
+  const laid = walls.map((wall) => ({ wall, edges: wallEdgesOf(wall) }))
 
-  for (const wall of walls) {
-    for (const edge of wallEdgesOf(wall)) {
-      if (edge.length === 0) continue
-
-      for (const start of [true, false]) {
-        const key = nodeOf(start ? edge.a : edge.b)
-
-        nodes.set(key, [...(nodes.get(key) ?? []), { wall, edge, start }])
-      }
-    }
-  }
-
-  const corners = meetingsOf([...nodes.values()]).flatMap((arms) => {
+  const corners = meetingsOf(armsOf(laid)).flatMap((arms) => {
     if (arms.length !== 2) return []
     // SAFETY: the line above checks there are exactly two arms.
     const corner = cornerFrom(arms as [Arm, Arm], radius)
 
-    return corner && !walls.some((wall) => crosses(wall, corner.at, arms)) ? [corner] : []
+    return corner && !laid.some((run) => crosses(run, corner.at, arms)) ? [corner] : []
   })
 
   for (const run of runsOf(corners, radius)) {
@@ -207,8 +195,8 @@ function cornerFrom([into, out]: [Arm, Arm], radius: number): Corner | null {
   const turn = Math.acos(Math.min(1, Math.max(-1, d1.x * d2.x + d1.y * d2.y)))
 
   if (turn < BEND_LEAST || turn > Math.PI - BEND_LEAST) return null
-  const before = reachOn(into, radius)
-  const after = reachOn(out, radius)
+  const before = reachOn(into, at, radius)
+  const after = reachOn(out, at, radius)
 
   return before <= EPSILON || after <= EPSILON ? null : { into, out, at, d1, d2, turn, before, after }
 }
@@ -232,15 +220,18 @@ function runsOf(corners: readonly Corner[], radius: number): { corners: Corner[]
     }
   }
 
-  const across = (corner: Corner, arm: Arm) =>
-    linking(arm) ? byEdge.get(keyOf(arm))?.find((other) => other !== corner) : undefined
+  // A corner and its flipped copy hold the same two arms, and an arm belongs to one corner only.
+  const same = (a: Corner, b: Corner) => a.into === b.into || a.into === b.out
 
-  const seen = new Set<Corner>()
+  const across = (corner: Corner, arm: Arm) =>
+    linking(arm) ? byEdge.get(keyOf(arm))?.find((other) => !same(other, corner)) : undefined
+
+  const seen = new Set<Arm>()
   const runs: { corners: Corner[]; closed: boolean }[] = []
 
   const walk = (first: Corner) => {
     const run = [first]
-    seen.add(first)
+    seen.add(first.into).add(first.out)
     let closed = false
 
     for (let current = first; ;) {
@@ -248,14 +239,14 @@ function runsOf(corners: readonly Corner[], radius: number): { corners: Corner[]
 
       if (!next) break
 
-      if (next === first) {
+      if (same(next, first)) {
         closed = true
         break
       }
 
-      if (seen.has(next)) break
+      if (seen.has(next.into)) break
       const oriented = keyOf(next.into) === keyOf(current.out) ? next : flipped(next)
-      seen.add(next)
+      seen.add(next.into).add(next.out)
       run.push(oriented)
       current = oriented
     }
@@ -266,11 +257,11 @@ function runsOf(corners: readonly Corner[], radius: number): { corners: Corner[]
   const starts = corners.filter((corner) => !across(corner, corner.into) || !across(corner, corner.out))
 
   for (const corner of starts) {
-    if (seen.has(corner)) continue
+    if (seen.has(corner.into)) continue
     runs.push(walk(across(corner, corner.into) ? flipped(corner) : corner))
   }
 
-  for (const corner of corners) if (!seen.has(corner)) runs.push(walk(corner))
+  for (const corner of corners) if (!seen.has(corner.into)) runs.push(walk(corner))
 
   return runs
 }
@@ -345,7 +336,11 @@ function addBend(bends: Map<string, WallBend[]>, corner: Corner, arc: PlanPoint[
   const pointOf = (arm: Arm) => (arm.start ? arm.edge.index : (arm.edge.index + 1) % arm.wall.points.length)
   const add = (wall: Wall, bend: WallBend) => bends.set(wall.id, [...(bends.get(wall.id) ?? []), bend])
 
-  if (into.wall === out.wall && pointOf(into) === pointOf(out)) {
+  const free = (arm: Arm) => !isClosed(arm.wall) && (pointOf(arm) === 0 || pointOf(arm) === arm.wall.points.length - 1)
+
+  // One corner of one wall — a point repeated there still makes one corner, but an open wall's two ends meeting are
+  // two ends.
+  if (into.wall === out.wall && samePoint(endOf(into), endOf(out)) && !(free(into) && free(out))) {
     add(into.wall, { point: pointOf(into), at, arc: into.start ? [...arc].reverse() : arc, part: 'whole' })
 
     return
@@ -394,12 +389,36 @@ export function roomFloorOf(room: Room, bends: ReadonlyMap<string, readonly Wall
   })
 }
 
+// The ends of every edge with a length, grouped by the point they are at.
+function armsOf(laid: readonly { wall: Wall; edges: readonly WallEdge[] }[]): Arm[][] {
+  const nodes = new Map<string, Arm[]>()
+
+  for (const { wall, edges } of laid) {
+    for (const edge of edges) {
+      if (edge.length === 0) continue
+
+      for (const start of [true, false]) {
+        const key = nodeOf(start ? edge.a : edge.b)
+
+        nodes.set(key, [...(nodes.get(key) ?? []), { wall, edge, start }])
+      }
+    }
+  }
+
+  return [...nodes.values()]
+}
+
+// Every point arms meet at, with the lone ends that come close paired up.
+function meetingsOf(groups: Arm[][]): Arm[][] {
+  return [...groups.filter((arms) => arms.length !== 1), ...pairsOf(groups)]
+}
+
 // Open ends that stop short of each other or run past — within half a wall's thickness — meet, the way fence posts
 // placed side by side join: each such pair of lone ends becomes one meeting point.
-function meetingsOf(groups: Arm[][]): Arm[][] {
+function pairsOf(groups: Arm[][]): [Arm, Arm][] {
   const lone = groups.flatMap((arms) => (arms.length === 1 ? arms : []))
   const paired = new Set<Arm>()
-  const met: Arm[][] = []
+  const met: [Arm, Arm][] = []
 
   for (const arm of lone) {
     if (paired.has(arm)) continue
@@ -420,7 +439,7 @@ function meetingsOf(groups: Arm[][]): Arm[][] {
     met.push([arm, other])
   }
 
-  return [...groups.filter((arms) => arms.length !== 1), ...met]
+  return met
 }
 
 // Where two arms meet: their shared end, or where their centre lines cross when their ends only come close.
@@ -433,8 +452,11 @@ function cornerOf(a: Arm, b: Arm): PlanPoint | null {
 
   if (Math.abs(turn) < EPSILON) return null
   const t = ((q.x - p.x) * b.edge.along.y - (q.y - p.y) * b.edge.along.x) / turn
+  const at = { x: p.x + a.edge.along.x * t, y: p.y + a.edge.along.y * t }
+  const reach = Math.max(a.wall.thickness, b.wall.thickness)
 
-  return { x: p.x + a.edge.along.x * t, y: p.y + a.edge.along.y * t }
+  // Ends close together but nearly parallel cross far off — no corner there.
+  return Math.hypot(at.x - p.x, at.y - p.y) > reach || Math.hypot(at.x - q.x, at.y - q.y) > reach ? null : at
 }
 
 function endOf(arm: Arm): PlanPoint {
@@ -446,24 +468,34 @@ function awayOf(arm: Arm): PlanPoint {
   return arm.start ? arm.edge.along : { x: -arm.edge.along.x, y: -arm.edge.along.y }
 }
 
-// How far a curve runs along an arm: `radius`, or half the edge when what would stay straight between the curves at
-// its two ends is shorter than a curve — a short edge is part of the curve, not a straight of its own. Never into an
-// opening.
-function reachOn(arm: Arm, radius: number): number {
-  const length = arm.edge.length
+// How far a curve runs along an arm from the meeting point `at`: `radius`, or half the edge when what would stay
+// straight between the curves at its two ends is shorter than a curve — a short edge is part of the curve, not a
+// straight of its own. Never into an opening. Measured from `at`, which lies off the arm's end when ends only come close.
+function reachOn(arm: Arm, at: PlanPoint, radius: number): number {
+  const end = endOf(arm)
+  const away = awayOf(arm)
+  const behind = (at.x - end.x) * away.x + (at.y - end.y) * away.y
+  const length = arm.edge.length - behind
   const openings = (arm.wall.openings ?? []).filter((o) => o.edge === arm.edge.index)
-  const clear = openings.map((o) => (arm.start ? o.at : length - o.at - o.width))
+  const clear = openings.map((o) => (arm.start ? o.at : arm.edge.length - o.at - o.width) - behind)
   const reach = length - 2 * radius < radius ? length / 2 : radius
 
   return Math.min(reach, ...clear)
 }
 
-// A wall other than the two arms' edges running within half its thickness of a meeting point — a third run there.
-function crosses(wall: Wall, at: PlanPoint, arms: readonly Arm[]): boolean {
-  return wallEdgesOf(wall).some(
+// A wall other than the two arms' edges running within half its thickness of a meeting point — a third run there. The
+// arms' own wall carrying on from their far ends is no third run: that is a jog shorter than the wall is thick.
+function crosses(run: { wall: Wall; edges: readonly WallEdge[] }, at: PlanPoint, arms: readonly Arm[]): boolean {
+  const { wall, edges } = run
+  const own = arms.filter((arm) => arm.wall === wall)
+
+  return edges.some(
     (edge) =>
       edge.length > 0 &&
-      !arms.some((arm) => arm.wall === wall && arm.edge.index === edge.index) &&
+      !own.some(
+        (arm) =>
+          arm.edge.index === edge.index || (arm.start ? samePoint(edge.a, arm.edge.b) : samePoint(edge.b, arm.edge.a)),
+      ) &&
       distanceToEdge(edge, at).distance < wall.thickness / 2,
   )
 }
@@ -860,12 +892,21 @@ function segmentsOf(walls: readonly Wall[]): Segment[] {
   )
 
   const moved = new Map<string, PlanPoint>()
+  const endKey = (arm: Arm) => `${arm.wall.id}:${arm.start ? arm.edge.index : arm.edge.index + 1}`
+
+  // Ends that meet each other go to where their centre lines cross — the corner their curve is drawn round.
+  for (const pair of pairsOf(armsOf(walls.map((wall) => ({ wall, edges: wallEdgesOf(wall) }))))) {
+    const at = cornerOf(...pair)
+
+    if (at) for (const arm of pair) moved.set(endKey(arm), at)
+  }
 
   for (const wall of walls) {
     if (isClosed(wall) || wall.points.length < 2) continue
     const last = wall.points.length - 1
 
     for (const end of [0, last]) {
+      if (moved.has(`${wall.id}:${end}`)) continue
       const p = wall.points[end]!
       let best: { point: PlanPoint; distance: number } | null = null
 
