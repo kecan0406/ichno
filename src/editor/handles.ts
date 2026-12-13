@@ -14,7 +14,7 @@ import { against, onLine, pushRange } from './edges'
 import type { EditorSelection } from './selection'
 import type { Snap } from './operations'
 import { boxOf, turnObjects, withGroupRotation } from './turn'
-import { dragWallHandle, wallFrameOf, wallHandlesOf } from './walls'
+import { dragWallHandle, wallEdgeFrameOf, wallEdgeHandlesOf, wallFrameOf, wallHandlesOf } from './walls'
 
 // Editing handles — which ones a selection shows and what dragging one does. Pure, like the other operations:
 // the editor hook shows `handlesOf` and commits `dragHandle` with the snapping its preview used.
@@ -93,7 +93,9 @@ function handlesOf<S extends string>(
   if (item.kind === 'wall') {
     const wall = seatPlan.wallOf(plan, item.id)
 
-    return wall ? wallHandlesOf<S>(wall) : []
+    if (!wall) return []
+
+    return item.edge === undefined ? wallHandlesOf<S>(wall) : wallEdgeHandlesOf<S>(wall, item.edge)
   }
 
   if (item.kind === 'section') {
@@ -145,7 +147,9 @@ function frameOf<S extends string>(
   if (item.kind === 'wall') {
     const wall = seatPlan.wallOf(plan, item.id)
 
-    return wall ? wallFrameOf(wall) : null
+    if (!wall) return null
+
+    return item.edge === undefined ? wallFrameOf(wall) : wallEdgeFrameOf(wall, item.edge)
   }
 
   const box = boxOf(plan, item.id)
@@ -173,7 +177,7 @@ function framesOf<S extends string>(plan: SeatPlan<S>, selection: readonly Edito
 
     if (item.kind === 'wall') {
       const wall = seatPlan.wallOf(plan, item.id)
-      const frame = wall ? wallFrameOf(wall) : null
+      const frame = !wall ? null : item.edge === undefined ? wallFrameOf(wall) : wallEdgeFrameOf(wall, item.edge)
 
       return frame ? [frame] : []
     }

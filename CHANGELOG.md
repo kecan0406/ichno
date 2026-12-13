@@ -4,6 +4,21 @@ All notable changes to this package. Versions follow semver; before 1.0 a breaki
 
 ## Unreleased
 
+Breaking — a tap on a wall selects the edge under it, not the whole wall.
+
+- `ichno/editor`: a tap on a wall selects the edge under it — `EditorSelection` for a wall takes an optional `edge`,
+  and `selectedEdge` reads it; a second tap on that edge selects the whole wall. That edge alone shows its frame and
+  handles and is what `removeSelected` takes; `resizeSelectedEdge(length)` and `splitSelectedEdge(thickness)` change
+  it. The viewport's `onTap` reports where the tap landed (`point`), which picks the edge; without it a tap selects the
+  whole wall as before. Marquee, ⌘A and `selectIds` select whole walls.
+- `ichno/editor`: `rules` — the consumer's checks on what an edit may leave behind (`EditorRule`, `EditorBreach`).
+  Every change is checked before it is made and one that breaks a rule is not; `refused` says what it would have
+  broken, and `breaches` what letting go of the drag or the stroke under way would. Rules read whole plans — what is
+  hidden or frozen is in them. Commands that add, duplicate, rename or group no longer select anything when a rule
+  refuses their change.
+- `ichno/editor`: `hovered` — what a tap would select under the pointer.
+- `ichno`: `seatPlan.wallEdgeAt(wall, point)`; `planEdits.removeWallEdge`, `resizeWallEdge` and `splitWallEdge`.
+
 ## 0.3.2 — 2026-11-16
 
 - `ichno`: `projection` — the plan seen through a parallel projection, for renderers that stand it up.

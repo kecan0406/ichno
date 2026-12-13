@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Place, PlanStroke, PlanTarget, SeatPlan } from '../core/types'
 import { planEdits } from './operations'
 import { createSeatPlanEditor } from './store'
+import type { EditorRule } from './state'
 import type { EditorTool } from './tools'
 
 function seat(id: string, x: number): Place<'hall'> {
@@ -235,5 +236,121 @@ describe('createSeatPlanEditor — the editor outside React', () => {
     stop()
     editor.commands.undo()
     expect(heard).toBe(3)
+  })
+})
+
+// Nothing may stand left of x = 90 — a rule that reads only what a change leaves.
+const MARGIN: EditorRule<'hall'> = {
+  id: 'margin',
+  check: (_, after) => {
+    const ids = after.objects.filter((object) => object.x < 90).map((object) => object.id)
+
+    return ids.length > 0 ? { ids } : null
+  },
+}
+
+describe('rules', () => {
+  it('refuse a command that breaks one, and say what it broke', () => {
+    const editor = createSeatPlanEditor({ initialPlan: plan, rules: [MARGIN] })
+    editor.commands.selectIds(['A1'])
+
+    expect(editor.commands.moveSelected({ x: -20, y: 0 })).toBe(false)
+    expect(editor.getState().plan).toBe(plan)
+    expect(editor.getState().refused).toEqual([{ rule: 'margin', ids: ['A1'] }])
+    expect(editor.commands.moveSelected({ x: 20, y: 0 })).toBe(true)
+    expect(editor.getState().refused).toBeNull()
+  })
+
+  it('show what a drag would break while it moves, and leave the plan as it was when let go there', () => {
+    const editor = createSeatPlanEditor({ initialPlan: plan, rules: [MARGIN] })
+    const { onTargetDrag } = editor.getState().viewportProps
+
+    onTargetDrag({ target: A1, phase: 'start', total: { x: 0, y: 0 } })
+    onTargetDrag({ target: A1, phase: 'move', total: { x: -30, y: 0 } })
+    expect(editor.getState().breaches).toEqual([{ rule: 'margin', ids: ['A1'] }])
+    onTargetDrag({ target: A1, phase: 'end', total: { x: -30, y: 0 } })
+
+    expect(editor.getState().plan).toBe(plan)
+    expect(editor.getState().breaches).toEqual([])
+  })
+
+  it('see what is hidden — the plan they read is whole', () => {
+    const editor = createSeatPlanEditor({ initialPlan: plan, hiddenIds: ['A1'], rules: [MARGIN] })
+    editor.commands.selectIds(['A2'])
+
+    expect(editor.commands.moveSelected({ x: -70, y: 0 })).toBe(false)
+    expect(
+      editor.commands.edit((current) => ({
+        ...current,
+        objects: current.objects.map((o) => (o.id === 'A1' ? { ...o, x: 50 } : o)),
+      })),
+    ).toBe(false)
+  })
+
+  it('refuse a tool’s stroke and keep the tool', () => {
+    const editor = createSeatPlanEditor({ initialPlan: plan, rules: [MARGIN] })
+    editor.commands.setTool(dropper('point', true))
+    tapAt(editor, 40, 500)
+
+    expect(editor.getState().plan).toBe(plan)
+    expect(editor.getState().tool?.id).toBe('dropper')
+  })
+})
+
+describe('tapping a wall', () => {
+  const walled: SeatPlan<'hall'> = {
+    ...plan,
+    walls: [
+      {
+        id: 'wall-1',
+        thickness: 20,
+        closed: true,
+        points: [
+          { x: 50, y: 150 },
+          { x: 950, y: 150 },
+          { x: 950, y: 550 },
+          { x: 50, y: 550 },
+        ],
+      },
+    ],
+  }
+
+  it('picks the edge under it, then the whole wall, then the edge again', () => {
+    const editor = createSeatPlanEditor({ initialPlan: walled })
+    const { onTap } = editor.getState().viewportProps
+    const wall: PlanTarget<'hall'> = { kind: 'wall', id: 'wall-1' }
+
+    onTap(wall, { additive: false, point: { x: 955, y: 300 } })
+    expect(editor.getState().selectedEdge).toBe(1)
+    onTap(wall, { additive: false, point: { x: 945, y: 320 } })
+    expect(editor.getState().selectedEdge).toBeUndefined()
+    expect(editor.getState().selectedWallIds).toEqual(['wall-1'])
+    onTap(wall, { additive: false, point: { x: 500, y: 555 } })
+    expect(editor.getState().selectedEdge).toBe(2)
+  })
+
+  it('takes a tap on an edge’s push handle for a tap on that edge', () => {
+    const editor = createSeatPlanEditor({ initialPlan: walled })
+    const { onTap } = editor.getState().viewportProps
+
+    onTap({ kind: 'wall', id: 'wall-1' }, { additive: false, point: { x: 500, y: 145 } })
+    onTap({ kind: 'handle', owner: { kind: 'wall', id: 'wall-1' }, name: 'edge-0' }, { additive: false })
+    expect(editor.getState().selectedEdge).toBeUndefined()
+    expect(editor.getState().selectedWallIds).toEqual(['wall-1'])
+    onTap({ kind: 'handle', owner: { kind: 'wall', id: 'wall-1' }, name: 'edge-0' }, { additive: false })
+    expect(editor.getState().selectedEdge).toBe(0)
+  })
+
+  it('removes only the selected edge', () => {
+    const editor = createSeatPlanEditor({ initialPlan: walled })
+    editor
+      .getState()
+      .viewportProps.onTap({ kind: 'wall', id: 'wall-1' }, { additive: false, point: { x: 500, y: 145 } })
+    editor.commands.removeSelected()
+
+    expect(editor.getState().plan.walls.map((w) => [w.id, w.points.length, w.closed ?? false])).toEqual([
+      ['wall-1', 4, false],
+    ])
+    expect(editor.getState().selection).toEqual([])
   })
 })

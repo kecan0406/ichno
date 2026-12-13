@@ -9,6 +9,7 @@ import {
   NONE,
   NO_GUIDES,
   addedPart,
+  breachesOf,
   cached,
   dragged,
   isCornered,
@@ -22,6 +23,7 @@ import {
   type DrawInfo,
   type Edit,
   type EditorConfig,
+  type EditorRule,
   type EditorState,
 } from './state'
 import type { EditorTool } from './tools'
@@ -32,7 +34,7 @@ import type { EditorTool } from './tools'
 
 // What a viewport calls as the plan is pressed — the editor's side of <SeatMapViewport>'s props.
 export type ViewportHandlers<S extends string> = {
-  onTap(target: PlanTarget<S> | null, info: { additive: boolean }): void
+  onTap(target: PlanTarget<S> | null, info: { additive: boolean; point?: PlanPoint | null }): void
   canDrag(target: PlanTarget<S>): boolean
   onTargetDrag(drag: PlanDrag<S>): void
   onMarquee(rect: PlanRect, info: { phase: 'start' | 'move' | 'end'; additive: boolean }): void
@@ -250,6 +252,23 @@ export function createView<S extends string>(handlers: ViewportHandlers<S>) {
         : null,
   )
 
+  // What letting go of the drag, the stroke or the tap the tool aims would break — the change checked as it would be
+  // made, against the whole plan.
+  const breachesNow = cached((rules: readonly EditorRule<S>[], plan: SeatPlan<S>, after: SeatPlan<S>) =>
+    breachesOf(rules, plan, after),
+  )
+
+  // The one edge selected of the one selected wall, when it is still there.
+  const edgeOf = cached((plan: SeatPlan<S>, selection: readonly EditorSelection<S>[]) => {
+    const [item] = selection
+
+    if (selection.length !== 1 || item?.kind !== 'wall' || item.edge === undefined) return undefined
+    const wall = seatPlan.wallOf(plan, item.id)
+    const edge = wall ? seatPlan.wallEdgesOf(wall)[item.edge] : undefined
+
+    return edge && edge.length > 0 ? item.edge : undefined
+  })
+
   const lockedOf = cached(
     (plan: SeatPlan<S>, locked: ReadonlySet<string>) => (id: string) => planEdits.isLocked(plan, id, locked),
   )
@@ -285,7 +304,7 @@ export function createView<S extends string>(handlers: ViewportHandlers<S>) {
 
   return cached((state: EditorState<S>, config: EditorConfig<S>) => {
     const { history, chosen, drag, tool, stroke, pointer, corners, hovered, previewing, marquee } = state
-    const { grid, hidden, handleSets } = config
+    const { grid, hidden, handleSets, rules } = config
     const plan = history.present
     const picked = selected(plan, chosen)
     const { selection, selectedIds, selectedSectionIds, selectedWallIds } = picked
@@ -326,6 +345,7 @@ export function createView<S extends string>(handlers: ViewportHandlers<S>) {
     const created = createdOf(tool, toolStroke, plan)
     const strokeGuides = strokeGuidesOf(targets, tool === null ? null : (toolStroke?.end ?? null))
     const conflictIds = idsOf(conflictKeyOf(created, still, movingPart, moved))
+    const breaches = breachesNow(rules, plan, created ?? moved)
 
     const turning = turningOf(shown, selection, drag, grid)
     const on = turning === null ? displayPlan : shown
@@ -349,6 +369,9 @@ export function createView<S extends string>(handlers: ViewportHandlers<S>) {
       // The selected walls' ids, and the first of them.
       selectedWallIds,
       selectedWall: selectedWallIds[0] === undefined ? undefined : seatPlan.wallOf(plan, selectedWallIds[0]),
+      // The edge of the one selected wall when only that edge is selected (a tap on a wall picks the edge under it; a
+      // second tap on it picks the whole wall) — `removeSelected` then takes that edge alone.
+      selectedEdge: edgeOf(plan, selection),
       selectedPlaceIds: picked.selectedPlaceIds,
       // What the selection covers. Frame it with a view's zoomTo (useSeatMapView, ichno/react/client).
       selectionBounds: boundsOf(plan, picked),
@@ -364,6 +387,13 @@ export function createView<S extends string>(handlers: ViewportHandlers<S>) {
       // Places that overlap on the plan as drawn, the draft included. The schema refuses to save them; pass them to
       // <SeatMap.Content invalid> to mark them while arranging.
       conflictIds,
+      // What letting go of the drag or the stroke — or a tap where the tool aims — would break (see `EditorRule`);
+      // empty when nothing would. Mark it while it lasts.
+      breaches,
+      // What the last refused change would have broken, until a change is made or the next press starts — say so.
+      refused: state.refused,
+      // What a tap would select under the pointer, or null.
+      hovered,
       snap: grid,
       isLocked: lockedOf(plan, config.locked),
       canUndo: history.past.length > 0,

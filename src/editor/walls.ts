@@ -402,6 +402,153 @@ function withoutVertex(wall: Wall, k: number): Wall {
   return openings ? { ...next, openings } : next
 }
 
+// The plan without one edge of a wall — the rest of an open wall as up to two walls (the first keeping its id), a
+// closed one as one open wall from the far end of the edge round to its near end. Doors on the edge go with it; the
+// others keep their place. null when the wall or the edge is missing or has no length.
+export function removeWallEdge<S extends string>(plan: SeatPlan<S>, id: string, edge: number): SeatPlan<S> | null {
+  const wall = seatPlan.wallOf(plan, id)
+  const runs = wall ? runsWithout(wall, edge) : null
+
+  return wall && runs ? replacedWall(plan, wall, runs).plan : null
+}
+
+// The plan with one edge of a wall made `length` long — its far corner moved along the edge, the next edge and the
+// walls joined there following as when that corner is dragged. null when the wall or the edge is missing, the length
+// is under a unit, or a door would no longer fit.
+export function resizeWallEdge<S extends string>(
+  plan: SeatPlan<S>,
+  id: string,
+  edge: number,
+  length: number,
+): SeatPlan<S> | null {
+  const wall = seatPlan.wallOf(plan, id)
+  const target = wall ? wallEdgesOf(wall)[edge] : undefined
+
+  if (!wall || !target || target.length === 0 || length < 1) return null
+  const to = { x: hundredth(target.a.x + target.along.x * length), y: hundredth(target.a.y + target.along.y * length) }
+  const total = { x: to.x - target.b.x, y: to.y - target.b.y }
+
+  if (total.x === 0 && total.y === 0) return null
+  const next = dragWallHandle(plan, id, `vertex-${(edge + 1) % wall.points.length}`, total, null, false, 0, false)
+  const moved = seatPlan.wallOf(next, id)
+
+  return moved && next !== plan && (moved.openings?.length ?? 0) === (wall.openings?.length ?? 0) ? next : null
+}
+
+// The plan with one edge of a wall split off as a wall of its own `thickness` thick, its doors with it — the rest of
+// the wall as `removeWallEdge` leaves it. A wall of one edge just changes thickness. Returns the new wall's id (the
+// wall's own when it was not split); null when nothing changes.
+export function splitWallEdge<S extends string>(
+  plan: SeatPlan<S>,
+  id: string,
+  edge: number,
+  thickness: number,
+): { plan: SeatPlan<S>; id: string } | null {
+  const wall = seatPlan.wallOf(plan, id)
+  const target = wall ? wallEdgesOf(wall)[edge] : undefined
+  const runs = wall ? runsWithout(wall, edge) : null
+
+  if (!wall || !target || !runs || thickness === wall.thickness || thickness <= 0) return null
+
+  if (wallEdgesOf(wall).filter((e) => e.length > 0).length === 1) {
+    return { plan: withWall(plan, { ...wall, thickness }), id }
+  }
+
+  const doors = (wall.openings ?? []).flatMap((o) => (o.edge === edge ? [{ ...o, edge: 0 }] : []))
+  const piece: Omit<Wall, 'id'> = { points: [target.a, target.b], thickness }
+
+  if (doors.length > 0) piece.openings = doors
+
+  const made = replacedWall(plan, wall, [...runs, piece])
+
+  return { plan: made.plan, id: made.ids.at(-1)! }
+}
+
+// The band one edge of a wall covers — the frame drawn round it when that edge alone is selected.
+export function wallEdgeFrameOf(wall: Wall, edge: number): PlanPoint[] | null {
+  const side = wallEdgesOf(wall)[edge]
+
+  if (!side || side.length === 0) return null
+  const half = wall.thickness / 2
+  const across = { x: -side.along.y * half, y: side.along.x * half }
+
+  return [
+    { x: side.a.x + across.x, y: side.a.y + across.y },
+    { x: side.b.x + across.x, y: side.b.y + across.y },
+    { x: side.b.x - across.x, y: side.b.y - across.y },
+    { x: side.a.x - across.x, y: side.a.y - across.y },
+  ]
+}
+
+// The handles of one edge — its two corners and the push across it.
+export function wallEdgeHandlesOf<S extends string>(wall: Wall, edge: number): PlanHandle<S>[] {
+  const names = new Set([`vertex-${edge}`, `vertex-${(edge + 1) % wall.points.length}`, `edge-${edge}`])
+
+  return wallHandlesOf<S>(wall).filter((handle) => names.has(handle.name))
+}
+
+// What is left of a wall without one edge, as open walls (no id), each with the openings that stand on it.
+function runsWithout(wall: Wall, edge: number): Omit<Wall, 'id'>[] | null {
+  const edges = wallEdgesOf(wall)
+  const target = edges[edge]
+
+  if (!target || target.length === 0) return null
+  const { points } = wall
+  const stations = stationsOf(wall)
+  const total = edges.reduce((sum, e) => sum + e.length, 0)
+  const from = edges.slice(0, edge).reduce((sum, e) => sum + e.length, 0)
+  const to = from + target.length
+  const { openings: _, closed: __, ...rest } = wall
+
+  const run = (line: PlanPoint[], start: number): Omit<Wall, 'id'>[] => {
+    if (line.length < 2) return []
+    const length = lengthOf(line)
+
+    const own = stations.flatMap((o) => {
+      const at = o.start - start < -EPSILON ? o.start - start + total : o.start - start
+
+      return at >= -EPSILON && at + o.width <= length + EPSILON ? [{ ...o, start: at }] : []
+    })
+
+    const { id: _id, ...piece } = withStations({ ...rest, id: wall.id, points: line }, own)
+
+    return [piece]
+  }
+
+  if (isClosed(wall)) {
+    const line = [...points.slice(edge + 1), ...points.slice(0, edge + 1)]
+
+    return run(line, to % total)
+  }
+
+  return [...run(points.slice(0, edge + 1), 0), ...run(points.slice(edge + 1), to)]
+}
+
+// A plan with a wall replaced by pieces, and the pieces' ids in order.
+type Replaced<S extends string> = { plan: SeatPlan<S>; ids: string[] }
+
+// The plan with a wall replaced by pieces — the first keeps its id and place in the list, the others get new ids
+// after it.
+function replacedWall<S extends string>(
+  plan: SeatPlan<S>,
+  wall: Wall,
+  pieces: readonly Omit<Wall, 'id'>[],
+): Replaced<S> {
+  const made: Wall[] = []
+
+  for (const piece of pieces) {
+    const id = made.length === 0 ? wall.id : seatPlan.nextObjectId({ ...plan, walls: [...plan.walls, ...made] }, 'wall')
+    made.push({ ...piece, id })
+  }
+
+  const at = plan.walls.findIndex((w) => w.id === wall.id)
+
+  return {
+    plan: { ...plan, walls: [...plan.walls.slice(0, at), ...made, ...plan.walls.slice(at + 1)] },
+    ids: made.map((w) => w.id),
+  }
+}
+
 // An opening by how far along the whole wall it starts — what survives a wall turned round or joined to another.
 type Stationed = { start: number; width: number; role?: string }
 

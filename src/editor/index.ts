@@ -7,7 +7,7 @@ export {
 
 export { createSeatPlanEditor, type SeatPlanEditorStore } from './store'
 
-export type { SeatPlanEditorOptions } from './state'
+export type { EditorBreach, EditorRule, SeatPlanEditorOptions } from './state'
 
 export type { EditorView } from './view'
 

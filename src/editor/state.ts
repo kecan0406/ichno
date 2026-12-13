@@ -45,7 +45,24 @@ export type SeatPlanEditorOptions<S extends string> = {
   // neighbours, a corner and a tool's stroke to those lines — within 6 screen pixels, ahead of the grid. ⌘ or Ctrl
   // held lets go. `overlayProps.guides` are the guides to draw. Off by default.
   guides?: boolean
+  // Your rules for what an edit may leave behind (see `EditorRule`) — every change is checked against them before it
+  // is made, and what is being dragged or drawn while it moves.
+  rules?: readonly EditorRule<S>[]
 }
+
+// A rule of yours for what an edit may do — objects kept apart, a clearance, a count. `check` gets the plan before
+// and after a change, both whole (what is hidden or frozen is in them), and answers what the change breaks, or null.
+// A change that breaks a rule is not made: the command returns as when it changes nothing, a drag or a stroke ends
+// without a change, and the view says why (`refused`). While a drag moves or a tool aims, the view shows what letting
+// go would break (`breaches`). Undo, redo, `reset` and `markSaved` are never checked.
+export type EditorRule<S extends string> = {
+  id: string
+  check(before: SeatPlan<S>, after: SeatPlan<S>): Omit<EditorBreach, 'rule'> | null
+}
+
+// What a change breaks — the rule's id, the ids it is about (to mark, select or zoom to), and whatever else the rule
+// hands back to draw it with.
+export type EditorBreach = { rule: string; ids: readonly string[]; detail?: unknown }
 
 // The options as the editor works with them — kept by content, so giving the same ids again changes nothing.
 export type EditorConfig<S extends string> = {
@@ -57,6 +74,7 @@ export type EditorConfig<S extends string> = {
   // The editor's own list (see `keptSets`).
   handleSets: EditorHandles<S>[]
   guides: boolean
+  rules: readonly EditorRule<S>[]
 }
 
 export type History<S extends string> = {
@@ -110,6 +128,8 @@ export type EditorState<S extends string> = {
   previewing: Edit<S> | null
   // The rubber band being dragged, in plan units.
   marquee: PlanRect | null
+  // What the last refused change would have broken — until the next change is made or the next press starts.
+  refused: readonly EditorBreach[] | null
 }
 
 // The plan with a drag applied, and the guides it lined up on.
@@ -147,6 +167,7 @@ export function initialState<S extends string>(plan: SeatPlan<S>): EditorState<S
     clipboard: null,
     previewing: null,
     marquee: null,
+    refused: null,
   }
 }
 
@@ -165,6 +186,7 @@ export function configOf<S extends string>(
     hidden,
     handleSets: keptSets(previous?.handleSets, options.handles ?? NO_HANDLE_SETS),
     guides: options.guides ?? false,
+    rules: keptRules(previous?.rules, options.rules ?? NO_RULES),
   }
 
   const same =
@@ -174,12 +196,47 @@ export function configOf<S extends string>(
     previous.unpickable === next.unpickable &&
     previous.hidden === next.hidden &&
     previous.handleSets === next.handleSets &&
-    previous.guides === next.guides
+    previous.guides === next.guides &&
+    previous.rules === next.rules
 
   return same ? previous : next
 }
 
 const NO_HANDLE_SETS: readonly EditorHandles<never>[] = []
+
+const NO_RULES: readonly EditorRule<never>[] = []
+
+// The rules as given, or the list held before when it holds the same rules — a rule is known by its object, so
+// giving the same functions again changes nothing downstream.
+function keptRules<S extends string>(
+  previous: readonly EditorRule<S>[] | undefined,
+  rules: readonly EditorRule<S>[],
+): readonly EditorRule<S>[] {
+  if (rules.length === 0) return previous?.length === 0 ? previous : NO_RULES
+
+  return previous && previous.length === rules.length && rules.every((rule, i) => previous[i] === rule)
+    ? previous
+    : [...rules]
+}
+
+// What a change from `before` to `after` breaks, rule by rule — none without rules.
+export function breachesOf<S extends string>(
+  rules: readonly EditorRule<S>[],
+  before: SeatPlan<S>,
+  after: SeatPlan<S>,
+): readonly EditorBreach[] {
+  if (rules.length === 0 || before === after) return NO_BREACHES
+
+  const found = rules.flatMap((rule) => {
+    const breach = rule.check(before, after)
+
+    return breach ? [{ ...breach, rule: rule.id }] : []
+  })
+
+  return found.length === 0 ? NO_BREACHES : found
+}
+
+export const NO_BREACHES: readonly EditorBreach[] = []
 
 function keptSet(previous: ReadonlySet<string> | undefined, ids: Iterable<string>): ReadonlySet<string> {
   const next = new Set(ids)

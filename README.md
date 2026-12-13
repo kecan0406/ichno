@@ -410,7 +410,8 @@ outline — keeping its shape against the plan's edge. A wall drags as soon as i
 stands in the room it goes round and the walls inside it, and an Alt-drag copies the room whole. Space
 and the middle mouse button pan. `cancel()` (Escape) drops the drag, marquee or stroke under way — what was
 dragged goes back and letting go changes nothing. Nothing stops you from dragging one place onto another; `conflictIds` lists the
-places that overlap (the same check the schema runs on save) so you can mark them while arranging. A single
+places that overlap (the same check the schema runs on save) so you can mark them while arranging — or give the editor
+`rules` and it refuses such a change itself (see Rules, below). A single
 selected item shows handles: an object resizes from its corners (in its own turned frame; Shift keeps its
 proportions) and turns from the knob above it (Shift: 15° steps), a group turns as one about the centre of its
 frame — the box around its members in the direction the group faces (`group.rotation`), which turns with it, so the
@@ -602,6 +603,12 @@ Operations take object and group ids alike — a group acts as one. Moving, copy
 - **Compose:** `edit(plan => plan)` runs any combination of `planEdits` and `layout` as one undo step.
   `preview(plan => plan)` shows one without committing it — while a slider is dragged — applied to the plan as it is,
   until the next edit or `preview(null)`; `edit` the final value when the slider is let go.
+- **Wall edges:** a tap on a wall selects the edge under it (`{ kind: 'wall', id, edge }`, read as `selectedEdge`); a
+  second tap on that edge selects the whole wall, the next the edge again. Only that edge shows its frame and its
+  handles, `removeSelected` takes that edge alone (an open wall left in up to two pieces, a room opened into one run),
+  `resizeSelectedEdge(length)` moves its far corner along it, and `splitSelectedEdge(thickness)` makes it a wall of its
+  own with its doors. A marquee, ⌘A and `selectIds` select whole walls. The pure forms are `planEdits.removeWallEdge`,
+  `resizeWallEdge` and `splitWallEdge`; `seatPlan.wallEdgeAt(wall, point)` is the edge a point is nearest.
 - **Select:** `select(target, additive)` (what a tap selects), `selectAll()`, `setSelection(items)` (exactly these
   objects, groups, walls and sections — for a layers panel), `selectIds(ids)` (exactly these object, group and wall
   ids — for a list of problems or a search), `selectMembers()` and `selectGroups()` (Enter and ⇧Enter).
@@ -632,7 +639,28 @@ and keys a handler already took (`preventDefault`), so your own shortcuts can ru
 fixture, while labels stay free. `frozenIds` and `hiddenIds` are a layers panel's lock and eye — editor state, never
 in the document: frozen objects, groups and walls are drawn but cannot be tapped, dragged, hovered, marqueed or caught by
 ⌘A (a drag starting on one draws a marquee); hidden ones are left out of `displayPlan` as well. `setSelection` and
-`selectIds` still select both, for the panel. Every operation is also available as a pure function in `planEdits` (plan in, plan
+`selectIds` still select both, for the panel. `hovered` is what a tap would select under the pointer.
+
+**Rules.** `rules` are your checks on what an edit may leave behind — objects kept apart, a clearance, a count:
+
+```ts
+const apart: EditorRule<Section> = {
+  id: 'apart',
+  check: (before, after) => {
+    const ids = overlapsAddedBy(before, after) // your own geometry
+    return ids.length > 0 ? { ids, detail: {/* anything to draw it with */} } : null
+  },
+}
+
+createSeatPlanEditor({ initialPlan, rules: [apart] })
+```
+
+Every change goes through them before it is made — a command, a drag or a handle let go, a tool's stroke, a paste,
+a duplicate — and one that breaks a rule is not made: the command returns as when it changes nothing, a drag goes
+back, a tool stays picked, and `refused` lists what it would have broken until the next change or press. While a drag
+moves or a tool aims, `breaches` lists what letting go would break, to mark it. `check` gets the plans before and
+after, whole: what is hidden or frozen is in them, so a layers panel's eye never lets a change through. Undo, redo,
+`reset` and `markSaved` are not checked. Every operation is also available as a pure function in `planEdits` (plan in, plan
 out) for imports and scripts. After saving, `markSaved(saved)` makes the plan you stored the baseline `dirty`
 compares against — history and selection stay, and edits made while the save was under way stay dirty. To open
 another document, remount the editor (key it by the document).

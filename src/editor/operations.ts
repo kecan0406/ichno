@@ -21,7 +21,18 @@ import type {
 } from '../core/types'
 import { alongAxis, planHandles } from './handles'
 import { pivotOf, turnObjects, withGroupRotation } from './turn'
-import { addOpening, addWall, buildWall, removeOpening, reshapeWall, wallContents, wallStepOf } from './walls'
+import {
+  addOpening,
+  addWall,
+  buildWall,
+  removeOpening,
+  removeWallEdge,
+  reshapeWall,
+  resizeWallEdge,
+  splitWallEdge,
+  wallContents,
+  wallStepOf,
+} from './walls'
 
 // Editor operations as pure functions — plan in, plan out. The hook keeps history and selection around them;
 // keeping them pure makes each rule testable and lets consumers run them outside React (imports, scripts).
@@ -83,6 +94,9 @@ export const planEdits = {
   reshapeWall,
   addOpening,
   removeOpening,
+  removeWallEdge,
+  resizeWallEdge,
+  splitWallEdge,
   rotate,
   move,
   moveSection,

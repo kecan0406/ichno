@@ -36,6 +36,30 @@ export function wallEdgesOf(wall: Pick<Wall, 'points' | 'closed'>): WallEdge[] {
   return edges
 }
 
+// The edge of a wall nearest a point — the one a tap on the wall means. Edges of no length are passed over.
+export function wallEdgeAt(wall: Pick<Wall, 'points' | 'closed'>, point: PlanPoint): number {
+  let best = 0
+  let nearest = Infinity
+
+  for (const edge of wallEdgesOf(wall)) {
+    if (edge.length === 0) continue
+
+    const t = Math.min(
+      edge.length,
+      Math.max(0, (point.x - edge.a.x) * edge.along.x + (point.y - edge.a.y) * edge.along.y),
+    )
+
+    const distance = Math.hypot(point.x - (edge.a.x + edge.along.x * t), point.y - (edge.a.y + edge.along.y * t))
+
+    if (distance < nearest) {
+      nearest = distance
+      best = edge.index
+    }
+  }
+
+  return best
+}
+
 // Whether a wall goes round — a closed one needs three corners; with two it is a line drawn there and back.
 export function isClosed(wall: Pick<Wall, 'points' | 'closed'>): boolean {
   return wall.closed === true && wall.points.length > 2

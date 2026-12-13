@@ -31,6 +31,7 @@ import type { EditorSelection } from './selection'
 import {
   GUIDE_PX,
   addedSelection,
+  breachesOf,
   centerOfIds,
   configOf,
   covers,
@@ -98,6 +99,8 @@ export function createSeatPlanEditor<S extends string>({ initialPlan, ...options
   let under: PlanPoint | null = null
   // The last duplicate — where what it copied stood and the copies' ids — so duplicating the copies repeats the step.
   let duplicated: { from: PlanPoint; ids: string[] } | null = null
+  // Whether the last change `apply` was handed broke a rule — refused, rather than one that changed nothing.
+  let blocked = false
 
   const listeners = new Set<() => void>()
   // Commands under way, and whether any of them changed something — whoever listens hears once per command.
@@ -162,8 +165,19 @@ export function createSeatPlanEditor<S extends string>({ initialPlan, ...options
     if (state.previewing !== null) set({ previewing: null })
     const h = state.history
     const next = update(h.present)
+    blocked = false
 
     if (next === null || next === h.present || JSON.stringify(next) === JSON.stringify(h.present)) return false
+    const breaches = breachesOf(config.rules, h.present, next)
+
+    if (breaches.length > 0) {
+      blocked = true
+      set({ refused: breaches })
+
+      return false
+    }
+
+    if (state.refused !== null) set({ refused: null })
     commit({ past: [...h.past, h.present].slice(-HISTORY_LIMIT), present: next, future: [] })
 
     return true
@@ -306,10 +320,37 @@ export function createSeatPlanEditor<S extends string>({ initialPlan, ...options
     return true
   }
 
-  // A tap on something frozen or hidden taps the floor; one on a handle leaves the selection as it is.
-  function handleTap(target: PlanTarget<S> | null, info: { additive: boolean }) {
-    if (target?.kind === 'handle') return
-    select(pickableTarget(target), info.additive)
+  // A tap on something frozen or hidden taps the floor; one on a handle leaves the selection as it is. A tap on a
+  // wall picks the edge under it; a second tap on that edge (or on its push handle) picks the whole wall, and the
+  // next one the edge again.
+  function handleTap(target: PlanTarget<S> | null, info: { additive: boolean; point?: PlanPoint | null }) {
+    if (target?.kind === 'handle') {
+      const [only] = state.chosen
+      const { owner, name } = target
+
+      // An edge's push handle sits in the middle of it — a tap there is a tap on that edge of the selected wall.
+      const edge = owner.kind === 'wall' && name.startsWith('edge-') ? Number(name.slice('edge-'.length)) : NaN
+
+      if (owner.kind === 'wall' && only?.kind === 'wall' && only.id === owner.id && Number.isInteger(edge)) {
+        choose([only.edge === edge ? { kind: 'wall', id: owner.id } : { kind: 'wall', id: owner.id, edge }])
+      }
+
+      return
+    }
+
+    const on = pickableTarget(target)
+    const wall = on?.kind === 'wall' && !info.additive && info.point ? seatPlan.wallOf(present(), on.id) : undefined
+
+    if (!wall || !info.point) {
+      select(on, info.additive)
+
+      return
+    }
+
+    const edge = seatPlan.wallEdgeAt(wall, info.point)
+    const [only] = state.chosen
+    const again = state.chosen.length === 1 && only?.kind === 'wall' && only.id === wall.id && only.edge === edge
+    choose([again ? { kind: 'wall', id: wall.id } : { kind: 'wall', id: wall.id, edge }])
   }
 
   // A section moves only once it is selected; before that a drag on its floor draws a marquee — as a drag on
@@ -323,7 +364,12 @@ export function createSeatPlanEditor<S extends string>({ initialPlan, ...options
   // Follows a press through its phases — true while its events should be acted on, false once Escape dropped it
   // (until it is let go).
   function pressing(kind: Press['kind'], phase: 'start' | 'move' | 'end'): boolean {
-    if (phase === 'start') press = { kind, cancelled: false }
+    if (phase === 'start') {
+      press = { kind, cancelled: false }
+
+      if (state.refused !== null) set({ refused: null })
+    }
+
     const current = press
 
     if (phase === 'end') press = null
@@ -631,7 +677,8 @@ export function createSeatPlanEditor<S extends string>({ initialPlan, ...options
   // Runs an operation that adds objects, commits it and selects what it made.
   function added(result: { plan: SeatPlan<S>; ids: string[] } | null, pick: EditorSelection<S>[]): string[] {
     if (!result || result.ids.length === 0) return []
-    apply(() => result.plan)
+
+    if (!apply(() => result.plan) && blocked) return []
     choose(pick)
 
     return result.ids
@@ -690,7 +737,8 @@ export function createSeatPlanEditor<S extends string>({ initialPlan, ...options
   // Removes objects and groups; returns the ids refused because they hold a locked id.
   function removeObjects(ids: readonly string[]): string[] {
     const { plan: next, refused } = planEdits.remove(present(), ids, config.locked)
-    apply(() => next)
+
+    if (!apply(() => next) && blocked) return [...ids]
     choose(state.chosen.filter((item) => item.kind === 'section' || refused.includes(item.id)))
 
     return refused
@@ -699,7 +747,23 @@ export function createSeatPlanEditor<S extends string>({ initialPlan, ...options
   // Removes the selection in one step — objects, groups, walls, and sections with what stands in them (see
   // `planEdits.removeSection`). Returns the ids refused because they are locked; a section holding one stays whole.
   function removeSelected(): string[] {
-    const { movableIds, selectedSectionIds } = working().picked
+    const { movableIds, selectedSectionIds, selection } = working().picked
+
+    const edges = selection.flatMap((item) =>
+      item.kind === 'wall' && item.edge !== undefined ? [{ id: item.id, edge: item.edge }] : [],
+    )
+
+    if (edges.length > 0) {
+      const next = edges.reduce(
+        (current, { id, edge }) => planEdits.removeWallEdge(current, id, edge) ?? current,
+        present(),
+      )
+
+      if (apply(() => next)) choose([])
+
+      return []
+    }
+
     const objects = planEdits.remove(present(), movableIds, config.locked)
     const refused = [...objects.refused]
 
@@ -719,8 +783,7 @@ export function createSeatPlanEditor<S extends string>({ initialPlan, ...options
   function renameObject(id: string, nextId: string): boolean {
     const next = planEdits.rename(present(), id, nextId, config.locked)
 
-    if (!next) return false
-    apply(() => next)
+    if (!next || (!apply(() => next) && blocked)) return false
     choose(state.chosen.map((item) => (item.kind !== 'section' && item.id === id ? { ...item, id: nextId } : item)))
 
     return true
@@ -780,8 +843,7 @@ export function createSeatPlanEditor<S extends string>({ initialPlan, ...options
     const offset = again ? { x: here.x - last.from.x, y: here.y - last.from.y } : undefined
     const result = planEdits.duplicate(current, movableIds, offset)
 
-    if (result.ids.length === 0) return []
-    apply(() => result.plan)
+    if (result.ids.length === 0 || (!apply(() => result.plan) && blocked)) return []
     choose(
       result.ids.map((id) =>
         seatPlan.groupById(result.plan, id)
@@ -800,8 +862,7 @@ export function createSeatPlanEditor<S extends string>({ initialPlan, ...options
   function groupSelected(props: Omit<Group, 'id'> = {}): string | null {
     const result = planEdits.group(present(), working().picked.selectedIds, props)
 
-    if (!result) return null
-    apply(() => result.plan)
+    if (!result || (!apply(() => result.plan) && blocked)) return null
     choose([{ kind: 'group', id: result.id }])
 
     return result.id
@@ -809,7 +870,8 @@ export function createSeatPlanEditor<S extends string>({ initialPlan, ...options
 
   function ungroup(id: string) {
     const members = seatPlan.membersOf(present(), id).filter((o) => o.kind !== 'label')
-    apply((current) => planEdits.ungroup(current, id))
+
+    if (!apply((current) => planEdits.ungroup(current, id)) && blocked) return
     choose(members.map((o) => ({ kind: 'object' as const, id: o.id })))
   }
 
@@ -821,7 +883,8 @@ export function createSeatPlanEditor<S extends string>({ initialPlan, ...options
     if (groups.length === 0) return
     const current = present()
     const members = groups.flatMap((id) => seatPlan.membersOf(current, id).filter((o) => o.kind !== 'label'))
-    apply((plan) => groups.reduce((next, id) => planEdits.ungroup(next, id), plan))
+
+    if (!apply((plan) => groups.reduce((next, id) => planEdits.ungroup(next, id), plan)) && blocked) return
     choose([
       ...selection.filter((item) => item.kind !== 'group'),
       ...members.map((o) => ({ kind: 'object' as const, id: o.id })),
@@ -857,6 +920,32 @@ export function createSeatPlanEditor<S extends string>({ initialPlan, ...options
 
       return planEdits.move(moveSections(current, selectedSectionIds, delta, config.grid), own, delta, config.grid)
     })
+  }
+
+  // Makes the selected edge (`selectedEdge`) `length` long — its far corner moved along it, what is joined there
+  // following. false when no edge is selected, the length is under a unit, or a door would no longer fit.
+  function resizeSelectedEdge(length: number): boolean {
+    const [item] = working().picked.selection
+
+    if (item?.kind !== 'wall' || item.edge === undefined) return false
+    const { id, edge } = item
+
+    return apply((current) => planEdits.resizeWallEdge(current, id, edge, length))
+  }
+
+  // Gives the selected edge its own thickness — split off as a wall of its own with its doors, and selected as such.
+  // false when no edge is selected or the thickness is the wall's already.
+  function splitSelectedEdge(thickness: number): boolean {
+    const [item] = working().picked.selection
+
+    if (item?.kind !== 'wall' || item.edge === undefined) return false
+    const made = planEdits.splitWallEdge(present(), item.id, item.edge, thickness)
+
+    if (!made || !apply(() => made.plan)) return false
+    const wall = seatPlan.wallOf(made.plan, made.id)
+    choose([{ kind: 'wall', id: made.id, edge: made.id === item.id ? item.edge : 0 }])
+
+    return wall !== undefined
   }
 
   // Adds a section and selects it. false when its id is taken or it has fewer than three corners.
@@ -1015,6 +1104,9 @@ export function createSeatPlanEditor<S extends string>({ initialPlan, ...options
     removeOpening: command((wallId: string, index: number) =>
       apply((current) => planEdits.removeOpening(current, wallId, index)),
     ),
+    // The selected edge of a wall (`selectedEdge`) — its length, or a thickness of its own (split off as a wall).
+    resizeSelectedEdge: command(resizeSelectedEdge),
+    splitSelectedEdge: command(splitSelectedEdge),
     renameObject: command(renameObject),
 
     // Removing — returns the ids refused because they are locked.

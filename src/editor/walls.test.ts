@@ -357,3 +357,81 @@ describe('the walls step', () => {
     expect(seatPlan.objectById(moved, 'S1')!.x).toBe(250)
   })
 })
+
+describe('one edge of a wall', () => {
+  const room: Wall = {
+    id: 'wall-1',
+    thickness: 20,
+    closed: true,
+    points: rect(100, 100, 400, 300),
+    openings: [{ edge: 1, at: 100, width: 90, role: 'door' }],
+  }
+
+  it('is the edge nearest a point', () => {
+    expect(seatPlan.wallEdgeAt(room, { x: 300, y: 110 })).toBe(0)
+    expect(seatPlan.wallEdgeAt(room, { x: 490, y: 250 })).toBe(1)
+    expect(seatPlan.wallEdgeAt(room, { x: 110, y: 300 })).toBe(3)
+  })
+
+  it('leaves a room as one open run from its far end round to its near end, the door kept', () => {
+    const next = planEdits.removeWallEdge(planOf([room]), 'wall-1', 0)
+
+    expect(next?.walls).toEqual([
+      {
+        id: 'wall-1',
+        thickness: 20,
+        points: [
+          { x: 500, y: 100 },
+          { x: 500, y: 400 },
+          { x: 100, y: 400 },
+          { x: 100, y: 100 },
+        ],
+        openings: [{ edge: 0, at: 100, width: 90, role: 'door' }],
+      },
+    ])
+  })
+
+  it('splits an open wall in two around a middle edge', () => {
+    const run = { ...room, closed: undefined, openings: undefined }
+
+    expect(planEdits.removeWallEdge(planOf([run]), 'wall-1', 1)?.walls.map((w) => [w.id, w.points.length])).toEqual([
+      ['wall-1', 2],
+      ['wall-2', 2],
+    ])
+  })
+
+  it('moves its far corner to a new length, the next edge following', () => {
+    expect(planEdits.resizeWallEdge(planOf([room]), 'wall-1', 0, 600)?.walls[0]?.points[1]).toEqual({ x: 700, y: 100 })
+  })
+
+  it('slides a door back onto a shorter edge, and refuses one too short for it', () => {
+    expect(planEdits.resizeWallEdge(planOf([room]), 'wall-1', 1, 150)?.walls[0]?.openings).toEqual([
+      { edge: 1, at: 60, width: 90, role: 'door' },
+    ])
+    expect(planEdits.resizeWallEdge(planOf([room]), 'wall-1', 1, 60)).toBeNull()
+  })
+
+  it('splits off as a wall of its own thickness with its door', () => {
+    const made = planEdits.splitWallEdge(planOf([room]), 'wall-1', 1, 40)
+
+    expect(made?.id).toBe('wall-2')
+    expect(made?.plan.walls.map((w) => [w.id, w.thickness, w.points.length, w.openings?.length ?? 0])).toEqual([
+      ['wall-1', 20, 4, 0],
+      ['wall-2', 40, 2, 1],
+    ])
+  })
+
+  it('is framed and handled on its own', () => {
+    expect(planHandles.frame(planOf([room]), [{ kind: 'wall', id: 'wall-1', edge: 0 }])).toEqual([
+      { x: 100, y: 110 },
+      { x: 500, y: 110 },
+      { x: 500, y: 90 },
+      { x: 100, y: 90 },
+    ])
+    expect(planHandles.of(planOf([room]), [{ kind: 'wall', id: 'wall-1', edge: 3 }]).map((h) => h.name)).toEqual([
+      'vertex-0',
+      'vertex-3',
+      'edge-3',
+    ])
+  })
+})
