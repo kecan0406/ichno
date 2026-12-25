@@ -4,6 +4,8 @@ All notable changes to this package. Versions follow semver; before 1.0 a breaki
 
 ## Unreleased
 
+## 0.5.0 — 2026-12-25
+
 Breaking — `seatPlan.wallBendsOf` is `seatPlan.wallJoinsOf`, and tells how walls meet wherever they do, not only where they
 curve. `WallBend` is `WallJoin`, `SeatMap.Content`'s `wallBends` is `wallJoins` and `SeatMap.Wall`'s `bends` is `joins`.
 A renderer that only hands them on renames them; one that reads them itself also draws the two new kinds below. The
