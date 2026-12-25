@@ -4,6 +4,8 @@ All notable changes to this package. Versions follow semver; before 1.0 a breaki
 
 ## Unreleased
 
+## 0.4.2 — 2026-12-25
+
 - A curved wall corner keeps clear of what stands in it: `seatPlan.wallBendsOf(plan, radius, standing)` takes the
   objects standing by the walls, and a corner whose curve would cut into one (by more than `OVERLAP_TOLERANCE`) stays
   square, the rest of a round wall drawn in pieces curving up to it. Which objects count is yours to say. `SeatMap.Content`
