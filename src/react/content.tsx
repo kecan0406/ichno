@@ -1,6 +1,7 @@
 import { Fragment, memo, type ReactNode } from 'react'
 import { groupLabelFont, seatPlan } from '../core/geometry'
 import type { Fixture, Group, Place, PlanRect, SeatPlan, Section } from '../core/types'
+import type { WallBend } from '../core/walls'
 import {
   FixturePart,
   LabelPart,
@@ -43,6 +44,10 @@ type ContentProps<S extends string> = {
   // this much wall on either side (plan units; a right angle's radius), the rooms' floors with them. None or 0 draws
   // corners sharp.
   wallRadius?: number
+  // The curves themselves, instead of `wallRadius` — `seatPlan.wallBendsOf`, when a corner is to stay square where
+  // something stands in it, or when several layers draw parts of one plan. Hand over the same map while it says the
+  // same, as with every other prop, and nothing is redrawn for it.
+  wallBends?: ReadonlyMap<string, readonly WallBend[]>
 }
 
 // The whole plan in drawing order — sections, the floors of the rooms the walls close, the walls, then every object
@@ -70,6 +75,7 @@ function ContentOf<S extends string>({
   scale,
   minLabelPx = MIN_LABEL_PX,
   wallRadius = 0,
+  wallBends,
 }: ContentProps<S>) {
   const readable = (fontSize: number) => scale === undefined || fontSize * scale >= minLabelPx
   const selectedSet = new Set(selected)
@@ -79,7 +85,7 @@ function ContentOf<S extends string>({
   const invalidSet = new Set(invalid)
   const groups = new Map(plan.groups.map((group) => [group.id, group]))
   const labeled = seatPlan.showsSectionLabels(plan)
-  const bends = seatPlan.wallBendsOf(plan, wallRadius)
+  const bends = wallBends ?? seatPlan.wallBendsOf(plan, wallRadius)
 
   return (
     <>

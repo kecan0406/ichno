@@ -96,6 +96,27 @@ describe('createSeatPlanEditor — the editor outside React', () => {
     expect(editor.getState().plan.objects[0]).toMatchObject({ x: 340, y: 30 })
   })
 
+  it('moves only along the axis an arrow key or Shift gives it, though the other is off the grid', () => {
+    const off = { ...plan, objects: [{ ...plan.objects[0]!, x: 307, y: 213 }] }
+    const at = (editor: ReturnType<typeof createSeatPlanEditor<'hall'>>) => editor.getState().plan.objects[0]
+
+    for (const guides of [false, true]) {
+      const editor = createSeatPlanEditor({ initialPlan: off, snap: { cell: 50 }, guides })
+      editor.commands.selectIds(['stage'])
+      editor.commands.moveSelected({ x: 0, y: 25 })
+      expect(at(editor)).toMatchObject({ x: 307, y: 250 })
+      editor.commands.undo()
+
+      const { onTargetDrag } = editor.getState().viewportProps
+
+      for (const phase of ['start', 'end'] as const) {
+        onTargetDrag({ target: STAGE, phase, total: { x: 60, y: 9 }, constrain: true, pixel: 0.1 })
+      }
+
+      expect(at(editor)).toMatchObject({ x: 375, y: 213 })
+    }
+  })
+
   it('puts back what a drag moved when it is cancelled, and ignores its release', () => {
     const editor = createSeatPlanEditor({ initialPlan: plan })
     const { onTargetDrag } = editor.getState().viewportProps

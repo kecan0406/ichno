@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { seatPlan } from './geometry'
 import { signedArea } from './math'
-import type { PlanPoint, Wall } from './types'
+import type { PlanObject, PlanPoint, Wall } from './types'
 
 // The four corners, clockwise from the top left.
 function rect(x: number, y: number, w: number, h: number): [PlanPoint, PlanPoint, PlanPoint, PlanPoint] {
@@ -19,6 +19,11 @@ function room(id: string, points: PlanPoint[], extra: Partial<Wall> = {}): Wall 
 
 function line(id: string, points: PlanPoint[], extra: Partial<Wall> = {}): Wall {
   return { id, points, thickness: 12, ...extra }
+}
+
+// A table 40 across.
+function table(x: number, y: number): PlanObject {
+  return { kind: 'fixture', id: 'table', shape: 'rect', x, y, w: 40, h: 40 }
 }
 
 const roomsOf = (walls: Wall[]) => seatPlan.roomsOf({ walls })
@@ -486,6 +491,42 @@ describe('wallBendsOf', () => {
     )
 
     expect(bends.get('w')?.map((bend) => bend.point)).toEqual([1, 2])
+  })
+
+  it('leaves a corner square where its curve would cut into what stands in it, and curves it past what stands clear', () => {
+    const walls = [line('w1', corner)]
+    const bendsRound = (...standing: PlanObject[]) => seatPlan.wallBendsOf({ walls }, 50, standing).get('w1')
+
+    // Against both faces of the corner, then less than a unit into the curve, then behind the wall.
+    expect(bendsRound(table(154, 6))).toBeUndefined()
+    expect(bendsRound(table(141, 18))).toHaveLength(1)
+    expect(bendsRound(table(206, -46))).toHaveLength(1)
+    // Turned, it fits further in than the box around it.
+    expect(bendsRound({ ...table(142, 18), rotation: 45 })).toHaveLength(1)
+    expect(bendsRound({ ...table(150, 10), rotation: 45 })).toBeUndefined()
+  })
+
+  it('leaves a corner two walls share square as a whole, though only one half of its curve is in the way', () => {
+    const walls = [line('a', corner.slice(0, 2)), line('b', corner.slice(1))]
+
+    expect(seatPlan.wallBendsOf({ walls }, 50, [table(125, 6)]).size).toBe(0)
+  })
+
+  it('curves the rest of a round wall drawn in pieces up to the corners left square', () => {
+    const steps = [
+      { x: 0, y: 0 },
+      { x: 50, y: 0 },
+      { x: 100, y: 50 },
+      { x: 100, y: 100 },
+      { x: 50, y: 150 },
+      { x: 0, y: 150 },
+    ]
+
+    const bends = seatPlan.wallBendsOf({ walls: [line('w1', steps)] }, 30, [table(54, 55)]).get('w1')!
+
+    expect(bends.map((bend) => bend.point)).toEqual([1, 4])
+    expect(bends[0]!.arc.at(-1)!.x).toBeCloseTo(75)
+    expect(bends[0]!.arc.at(-1)!.y).toBeCloseTo(25)
   })
 
   it('curves nothing without a radius', () => {

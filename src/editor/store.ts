@@ -907,9 +907,11 @@ export function createSeatPlanEditor<S extends string>({ initialPlan, ...options
   }
 
   // Moves the selection — objects, groups, walls, and sections with what stands in them — by `delta`, snapped like
-  // a drag. What a selected section carries moves once, with it.
+  // a drag along the axes it goes: one with no `delta` stays as it is, off the grid too. What a selected section
+  // carries moves once, with it.
   function moveSelected(delta: PlanPoint): boolean {
     const { movableIds, selectedSectionIds } = working().picked
+    const still = { x: delta.x === 0, y: delta.y === 0 }
 
     return apply((current) => {
       const carried = new Set(selectedSectionIds.flatMap((id) => sectionContents(current, id)))
@@ -918,7 +920,13 @@ export function createSeatPlanEditor<S extends string>({ initialPlan, ...options
         (id) => !carried.has(id) && !carried.has(seatPlan.objectById(current, id)?.group ?? ''),
       )
 
-      return planEdits.move(moveSections(current, selectedSectionIds, delta, config.grid), own, delta, config.grid)
+      return planEdits.move(
+        moveSections(current, selectedSectionIds, delta, config.grid),
+        own,
+        delta,
+        config.grid,
+        still,
+      )
     })
   }
 

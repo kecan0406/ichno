@@ -2,13 +2,20 @@ import { seatPlan } from '../core/geometry'
 import { outlineOf } from '../core/math'
 import type { PlanObject, PlanPoint, SeatPlan } from '../core/types'
 
-// Pushing an edge across itself — the one piece a section's outline (./handles.ts) and a wall's centre line
-// (./walls.ts) share: how far the edge may go, where a level one lands, and what stands against it to be carried.
+// What a section's outline (./handles.ts) and a wall's centre line (./walls.ts) share when a handle reshapes them —
+// where a corner Shift holds on an axis goes, and pushing an edge across itself: how far it may go, where a level one
+// lands, and what stands against it to be carried.
 
 // An edge from `a`, `length` along the unit direction `along`.
 export type Edge = { a: PlanPoint; along: PlanPoint; length: number }
 
 const EPSILON = 1e-9
+
+// Where a corner at `from` goes dragged along one axis (`by`, the other 0) when snapping puts it on `to`: there along that
+// axis, the other staying as it is, off the grid too — so a level edge stays level.
+export function alongFrom(from: PlanPoint, by: PlanPoint, to: PlanPoint): PlanPoint {
+  return { x: by.x === 0 ? from.x : to.x, y: by.y === 0 ? from.y : to.y }
+}
 
 // How far an edge can be pushed across itself (negative: the other way) — a step short of every other corner it would
 // pass over, and no further than the plan's edge. The edge runs from point `index` to point `next`; staying put is

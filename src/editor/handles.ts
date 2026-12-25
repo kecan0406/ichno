@@ -10,7 +10,7 @@ import type {
   SeatPlan,
   Section,
 } from '../core/types'
-import { against, onLine, pushRange } from './edges'
+import { against, alongFrom, onLine, pushRange } from './edges'
 import type { EditorSelection } from './selection'
 import type { Snap } from './operations'
 import { boxOf, turnObjects, withGroupRotation } from './turn'
@@ -337,12 +337,13 @@ function reshapedOutline(
   const by = constrain ? alongAxis(total) : total
   const start = kind === 'edge' ? middle(from, points[(index + 1) % points.length]!) : from
 
-  const point = {
+  const onGrid = {
     x: clamp(roundTo(start.x + by.x, step), 0, Math.floor(plan.width / step) * step),
     y: clamp(roundTo(start.y + by.y, step), 0, Math.floor(plan.height / step) * step),
   }
 
-  if (kind === 'edge') return [...points.slice(0, index + 1), point, ...points.slice(index + 1)]
+  if (kind === 'edge') return [...points.slice(0, index + 1), onGrid, ...points.slice(index + 1)]
+  const point = constrain ? alongFrom(from, by, onGrid) : onGrid
 
   const near = (other: PlanPoint | undefined) =>
     other !== undefined && Math.hypot(other.x - point.x, other.y - point.y) <= MERGE_PX * pixel

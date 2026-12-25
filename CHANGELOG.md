@@ -4,6 +4,26 @@ All notable changes to this package. Versions follow semver; before 1.0 a breaki
 
 ## Unreleased
 
+- A curved wall corner keeps clear of what stands in it: `seatPlan.wallBendsOf(plan, radius, standing)` takes the
+  objects standing by the walls, and a corner whose curve would cut into one (by more than `OVERLAP_TOLERANCE`) stays
+  square, the rest of a round wall drawn in pieces curving up to it. Which objects count is yours to say. `SeatMap.Content`
+  draws curves worked out that way with `wallBends`, in place of `wallRadius`. Without `standing` corners curve as they
+  did.
+- `ichno/editor`: an object turned 90, 180 or 270° and flush with the plan's edge stays there as it moves along it.
+  Its bounds fall a crumb outside the plan, and a move took that for being out and stepped it half a cell in; pasting a
+  copy in place shifted it a unit.
+- Shift holds the other axis where it is: a single object, a wall's corner or a section's corner off the grid was put on
+  the grid along the axis Shift holds as well, tilting a level wall. `moveSelected` (the arrow keys) leaves an axis with
+  no `delta` alone the same way.
+- Groups, walls and sections moved by half a step go as far left and up as right and down; left and up they stayed.
+- An opening always ends on its edge. `seatPlan.openingAt` offers the very end of an edge that is no whole number long
+  (it offered a unit further, which `addOpening` refuses), and joining, turning round or splitting a wall no longer
+  leaves an opening up to a unit past the end, which the schema refuses.
+- `resizeSelectedEdge` and `planEdits.resizeWallEdge` make an edge exactly as long as asked, to a hundredth of a unit: the
+  far corner went to whole units, which tilted a level wall lying between them and left a slanted one short or long. An
+  edge that would leave the plan stops at its edge without turning.
+- Pushing a level edge of a wall puts it right on the walls' step; one lying between whole units went half a unit past.
+
 ## 0.4.1 — 2026-12-13
 
 - Walls curve round their corners the way fences join: `seatPlan.wallBendsOf(plan, radius)` finds every point where

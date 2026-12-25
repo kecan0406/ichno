@@ -1,4 +1,4 @@
-import { boundsOfPoints, polygonContains, signedArea, unionBounds } from './math'
+import { boundsOfPoints, polygonContains, polygonsOverlap, signedArea, unionBounds } from './math'
 import type { PlanPoint, PlanRect, Room, Wall, WallOpening } from './types'
 
 // Wall geometry — the band a wall paints, the gaps its openings leave, where a new opening goes, and the rooms walls
@@ -33,6 +33,10 @@ const NODE_EPSILON = 1e-3
 
 // Parameters this close to an edge's ends count as on them.
 const EPSILON = 1e-9
+
+// How far past the end of its edge an opening still fits it (plan units) — crumbs of the edge's length, as many as the
+// schema lets pass.
+const FIT_SLACK = 1e-6
 
 export function wallEdgesOf(wall: Pick<Wall, 'points' | 'closed'>): WallEdge[] {
   const { points } = wall
@@ -150,7 +154,14 @@ type Arm = { wall: Wall; edge: WallEdge; start: boolean }
 // wall, `radius` and twice that before the corner, start the spline exactly `radius` along that wall, heading along it
 // and not yet bending. Each corner is handed the stretch of curve around it, the run's ends to its neighbours' halfway
 // points. A curve never reaches into an opening and takes at most half of an edge it shares with a wall's free end.
-export function wallBendsOf(walls: readonly Wall[], radius: number): Map<string, WallBend[]> {
+//
+// A curve takes a little of the room inside its corner. `standing` holds the outlines (convex, like `outlineOf` draws)
+// of what stands by the walls, and a corner whose curve would cut into one stays square, as it is without a radius.
+export function wallBendsOf(
+  walls: readonly Wall[],
+  radius: number,
+  standing: readonly (readonly PlanPoint[])[] = [],
+): Map<string, WallBend[]> {
   const bends = new Map<string, WallBend[]>()
 
   if (radius <= 0) return bends
@@ -164,13 +175,64 @@ export function wallBendsOf(walls: readonly Wall[], radius: number): Map<string,
     return corner && !laid.some((run) => crosses(run, corner.at, arms)) ? [corner] : []
   })
 
-  for (const run of runsOf(corners, radius)) {
-    const arcs = run.corners.length === 1 && !run.closed ? [arcOfCorner(run.corners[0]!)] : splineArcsOf(run)
+  const obstacles = standing.map((outline) => ({ outline, bounds: boundsOfPoints(outline) }))
 
-    run.corners.forEach((corner, i) => addBend(bends, corner, arcs[i]!))
+  for (const { parts } of clearCurvesOf(corners, radius, obstacles)) {
+    for (const { wall, bend } of parts) bends.set(wall.id, [...(bends.get(wall.id) ?? []), bend])
   }
 
   return bends
+}
+
+// A corner with its curve, handed to the wall it is in — or half to each of the two it joins.
+type Curve = { corner: Corner; parts: { wall: Wall; bend: WallBend }[] }
+
+type Obstacle = { outline: readonly PlanPoint[]; bounds: PlanRect }
+
+function curvesOf(corners: readonly Corner[], radius: number): Curve[] {
+  return runsOf(corners, radius).flatMap((run) => {
+    const arcs = run.corners.length === 1 && !run.closed ? [arcOfCorner(run.corners[0]!)] : splineArcsOf(run)
+
+    return run.corners.map((corner, i) => ({ corner, parts: partsOf(corner, arcs[i]!) }))
+  })
+}
+
+// The curves that leave what stands by the walls clear. Without the corners left square the rest of their runs curves
+// another way, so it is looked at again until nothing is in the way.
+function clearCurvesOf(corners: readonly Corner[], radius: number, obstacles: readonly Obstacle[]): Curve[] {
+  const curves = curvesOf(corners, radius)
+
+  const clear = curves.filter(({ parts }) =>
+    parts.every(({ wall, bend }) => !cutsInto(bend.arc, wall.thickness / 2, obstacles)),
+  )
+
+  if (clear.length === curves.length) return curves
+
+  return clearCurvesOf(
+    clear.map(({ corner }) => corner),
+    radius,
+    obstacles,
+  )
+}
+
+// Whether the band along a curve, `half` to either side of it, cuts into any of the obstacles.
+function cutsInto(arc: readonly PlanPoint[], half: number, obstacles: readonly Obstacle[]): boolean {
+  const { x, y, w, h } = boundsOfPoints(arc)
+
+  return obstacles.some(
+    ({ outline, bounds }) =>
+      bounds.x < x + w + half &&
+      x - half < bounds.x + bounds.w &&
+      bounds.y < y + h + half &&
+      y - half < bounds.y + bounds.h &&
+      arc.some((to, i) => i > 0 && polygonsOverlap(bandBetween(arc[i - 1]!, to, half), outline)),
+  )
+}
+
+function bandBetween(a: PlanPoint, b: PlanPoint, half: number): PlanPoint[] {
+  const n = normalOf(unit(a, b))
+
+  return [offset(a, n, half), offset(b, n, half), offset(b, n, -half), offset(a, n, -half)]
 }
 
 // A corner two arms make, oriented from `into` to `out`; null when it hardly turns, or turns straight back.
@@ -330,32 +392,31 @@ function sampleOf(q: readonly PlanPoint[], from: number, to: number): PlanPoint[
   })
 }
 
-// Hands a corner's curve to its wall — whole when the corner is inside one wall, half to each of two walls meeting.
-function addBend(bends: Map<string, WallBend[]>, corner: Corner, arc: PlanPoint[]) {
+// A corner's curve as its walls draw it — whole when the corner is inside one wall, half by each of two walls meeting.
+function partsOf(corner: Corner, arc: PlanPoint[]): Curve['parts'] {
   const { into, out, at } = corner
   const pointOf = (arm: Arm) => (arm.start ? arm.edge.index : (arm.edge.index + 1) % arm.wall.points.length)
-  const add = (wall: Wall, bend: WallBend) => bends.set(wall.id, [...(bends.get(wall.id) ?? []), bend])
 
   const free = (arm: Arm) => !isClosed(arm.wall) && (pointOf(arm) === 0 || pointOf(arm) === arm.wall.points.length - 1)
 
   // One corner of one wall — a point repeated there still makes one corner, but an open wall's two ends meeting are
   // two ends.
   if (into.wall === out.wall && samePoint(endOf(into), endOf(out)) && !(free(into) && free(out))) {
-    add(into.wall, { point: pointOf(into), at, arc: into.start ? [...arc].reverse() : arc, part: 'whole' })
+    const whole = into.start ? [...arc].reverse() : arc
 
-    return
+    return [{ wall: into.wall, bend: { point: pointOf(into), at, arc: whole, part: 'whole' } }]
   }
 
   const middle = Math.floor((arc.length - 1) / 2)
 
-  for (const [arm, half] of [
-    [into, arc.slice(0, middle + 1)],
-    [out, arc.slice(middle)],
-  ] as const) {
+  const partOf = (arm: Arm, half: PlanPoint[]): Curve['parts'][number] => {
     const ahead = (arm === into) !== arm.start
+    const part = arm.start ? 'out' : 'in'
 
-    add(arm.wall, { point: pointOf(arm), at, arc: ahead ? half : [...half].reverse(), part: arm.start ? 'out' : 'in' })
+    return { wall: arm.wall, bend: { point: pointOf(arm), at, arc: ahead ? half : [...half].reverse(), part } }
   }
+
+  return [partOf(into, arc.slice(0, middle + 1)), partOf(out, arc.slice(middle))]
 }
 
 // A room's floor with each corner curved the way the walls round it are — the outline to paint, where `points` stays
@@ -566,6 +627,12 @@ export function openingShapesOf(wall: Wall): OpeningShape[] {
   })
 }
 
+// The last whole unit along an edge an opening `width` wide can start at and still end on it — negative when the edge is
+// shorter than the opening.
+export function lastStartOn(edge: Pick<WallEdge, 'length'>, width: number): number {
+  return Math.floor(edge.length - width + FIT_SLACK)
+}
+
 // Where an opening `width` wide goes for a point: in the nearest wall edge within `reach`, centred where the point
 // meets it and kept within the edge, at a whole unit. `far` when no wall is that near, `short` when the nearest edge
 // is shorter than the opening, `taken` when it would cut into an opening already there.
@@ -589,9 +656,10 @@ export function openingAt(
 
   if (nearest === null) return 'far'
   const { wall, edge, t } = nearest
+  const last = lastStartOn(edge, width)
 
-  if (edge.length < width) return 'short'
-  const at = Math.round(Math.min(Math.max(t * edge.length - width / 2, 0), edge.length - width))
+  if (last < 0) return 'short'
+  const at = Math.min(last, Math.max(0, Math.round(t * edge.length - width / 2)))
   const clash = (wall.openings ?? []).some((o) => o.edge === edge.index && o.at < at + width && at < o.at + o.width)
 
   if (clash) return 'taken'

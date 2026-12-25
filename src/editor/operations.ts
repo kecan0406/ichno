@@ -818,9 +818,10 @@ function rotate<S extends string>(plan: SeatPlan<S>, ids: readonly string[], deg
 }
 
 // Moves objects, groups and walls by `delta` — snapped to half cells (with walls, to the walls' step), and held inside
-// the plan by what they draw (a wall by its centre line). A single object snaps its own position instead, so it lands on the grid. Axes in `exact`
-// (what a guide lined up) stay off the grid. A closed wall carries what stands in it and the walls inside it, unless
-// `carry` is off (what it would carry is moving already, as copies).
+// the plan by what they draw (a wall by its centre line). A single object snaps its own position instead, so it lands on
+// the grid. Axes in `exact` (what a guide lined up, Shift holds or an arrow key leaves alone) stay off the grid. A closed
+// wall carries what stands in it and the walls inside it, unless `carry` is off (what it would carry is moving already,
+// as copies).
 function move<S extends string>(
   plan: SeatPlan<S>,
   ids: readonly string[],
@@ -847,7 +848,7 @@ function move<S extends string>(
   const along = (axis: 'x' | 'y') => {
     if (exact[axis]) return Math.round(delta[axis])
 
-    return only ? roundTo(objects[0]![axis] + delta[axis], step) - objects[0]![axis] : roundTo(delta[axis], step)
+    return only ? roundTo(objects[0]![axis] + delta[axis], step) - objects[0]![axis] : inSteps(delta[axis], step)
   }
 
   let d = { x: along('x'), y: along('y') }
@@ -959,7 +960,7 @@ export function moveSections<S extends string>(
   if (outlines.length === 0) return plan
   const carried = new Set(ids.flatMap((id) => sectionContents(plan, id)).flatMap((unit) => unitOf(plan, unit)))
   const step = snap ? snap.cell : 1
-  let d = { x: roundTo(delta.x, step), y: roundTo(delta.y, step) }
+  let d = { x: inSteps(delta.x, step), y: inSteps(delta.y, step) }
 
   // Labels may sit in the margin; the outlines and everything else stay on the plan.
   const extent = unionBounds([
@@ -1011,8 +1012,9 @@ function reshapeSection<S extends string>(
 // stands in it, objects and walls by the drag total. When the dragged object or wall is part of `selected` (object,
 // group and wall ids), the whole selection
 // moves; otherwise the object alone, or its group when it has one. A constrained move keeps to the axis it went
-// furthest along; a copying one (Alt) leaves them where they were and moves copies (see `duplicate`). The
-// selection's knob turns `selected` together. Axes in `exact` (what a guide lined up) stay off the grid.
+// furthest along, the other staying as it is; a copying one (Alt) leaves them where they were and moves copies (see
+// `duplicate`). The selection's knob turns `selected` together. Axes in `exact` (what a guide lined up) stay off the
+// grid.
 function applyDrag<S extends string>(
   plan: SeatPlan<S>,
   drag: PlanDrag<S>,
@@ -1036,6 +1038,7 @@ function applyDrag<S extends string>(
   }
 
   const total = constrain ? alongAxis(drag.total) : drag.total
+  const kept = constrain ? { x: exact.x || total.x === 0, y: exact.y || total.y === 0 } : exact
 
   if (target.kind === 'section') return moveSection(plan, target.id, total, snap)
   let ids: readonly string[]
@@ -1051,7 +1054,7 @@ function applyDrag<S extends string>(
     ids = covered ? selected : [object.group ?? object.id]
   }
 
-  if (!drag.copy) return move(plan, ids, total, snap, exact)
+  if (!drag.copy) return move(plan, ids, total, snap, kept)
   // The copies move on their own — a copied room's furniture is among them, the original's stays.
   const copies = duplicate(plan, ids, ORIGIN)
   const known = new Set(seatPlan.idsOf(plan))
@@ -1060,7 +1063,7 @@ function applyDrag<S extends string>(
     .idsOf(copies.plan)
     .filter((id) => !known.has(id) && !seatPlan.objectById(copies.plan, id)?.group)
 
-  return move(copies.plan, fresh, total, snap, exact, false)
+  return move(copies.plan, fresh, total, snap, kept, false)
 }
 
 // Whether an object or group holds an id other records reference — its own, or one of its members'.
@@ -1121,14 +1124,15 @@ function pruneGroups<S extends string>(plan: SeatPlan<S>): SeatPlan<S> {
   }
 }
 
-// The shift (in `step`s) that brings [start, start + size] inside [0, extent] (the start wins when it cannot fit).
+// The shift (in `step`s) that brings [start, start + size] inside [0, extent] (the start wins when it cannot fit) — none
+// for a crumb over the edge.
 function inward(start: number, size: number, extent: number, step: number): number {
-  if (start < 0) return Math.ceil(-start / step) * step
+  if (start < 0) return Math.ceil((-start - CRUMB) / step) * step
   const over = start + size - extent
 
   if (over <= 0) return 0
 
-  return -Math.min(Math.ceil(over / step) * step, Math.floor(start / step) * step)
+  return -Math.min(Math.ceil((over - CRUMB) / step) * step, Math.floor((start + CRUMB) / step) * step)
 }
 
 // A section outline point on the nearest cell corner (whole unit without snapping), inside the plan.
@@ -1143,6 +1147,11 @@ function snapPoint(plan: Pick<SeatPlan, 'width' | 'height'>, point: PlanPoint, s
 
 function roundTo(value: number, step: number): number {
   return Math.round(value / step) * step
+}
+
+// A movement in whole steps — halfway between two it takes the longer one, whichever way it goes.
+function inSteps(delta: number, step: number): number {
+  return Math.sign(delta) * roundTo(Math.abs(delta), step)
 }
 
 // `count` fresh place ids for a section, continuing its numbering. null when the last would pass PLACE_ID_MAX.
@@ -1196,3 +1205,6 @@ const NONE: ReadonlySet<string> = new Set()
 const DUPLICATE_OFFSET: PlanPoint = { x: GRID_CELL * 2, y: GRID_CELL * 2 }
 
 const ORIGIN: PlanPoint = { x: 0, y: 0 }
+
+// Sines and cosines leave the bounds of something turned this close to where they are (plan units).
+const CRUMB = 1e-6

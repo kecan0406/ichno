@@ -358,6 +358,51 @@ describe('the walls step', () => {
   })
 })
 
+describe('a wall off the grid', () => {
+  const p = (x: number, y: number) => ({ x, y })
+  const off = planOf([{ id: 'w1', points: [p(100, 107.5), p(300, 107.5)], thickness: 15 }])
+
+  const handle = (name: string, total: PlanPoint, shift: boolean) =>
+    wallOf(planHandles.drag(off, { kind: 'wall', id: 'w1' }, name, total, { cell: 50 }, shift, 1), 'w1').points
+
+  it('stays straight when Shift pulls its end along it', () => {
+    expect(handle('vertex-1', p(40, 3), true)).toEqual([p(100, 107.5), p(350, 107.5)])
+  })
+
+  it('lands on the step it is pushed to, not half a unit past it', () => {
+    expect(handle('edge-0', p(0, 20), false)).toEqual([p(100, 125), p(300, 125)])
+  })
+})
+
+describe('openings on an edge that is no whole number long', () => {
+  const p = (x: number, y: number) => ({ x, y })
+  // 100.57 long.
+  const slanted: Wall = { id: 'w1', points: [p(100, 100), p(195, 133)], thickness: 15 }
+  const door = { edge: 0, at: 0, width: 60 }
+
+  it('end on it when the wall is turned round to be carried on from its start', () => {
+    const plan = planOf([{ ...slanted, openings: [door] }])
+    const built = planEdits.buildWall(plan, { points: [p(100, 100), p(0, 100)], thickness: 15 })!
+    expect(wallOf(built.plan, 'w1').openings).toEqual([{ edge: 0, at: 40, width: 60 }])
+  })
+
+  it('go in at its very end', () => {
+    const plan = planOf([slanted])
+    const found = seatPlan.openingAt(plan, p(195, 133), 60, 20)
+    expect(found).toEqual({ wall: 'w1', opening: { edge: 0, at: 40, width: 60 } })
+    expect(planEdits.addOpening(plan, 'w1', { edge: 0, at: 40.5, width: 60 })!.walls[0]!.openings).toEqual([
+      { edge: 0, at: 40, width: 60 },
+    ])
+  })
+
+  it('fill it whole though its corners leave it a crumb short', () => {
+    const level = planOf([{ id: 'w1', points: [p(155.3, 100), p(515.3, 100)], thickness: 15 }])
+    expect(seatPlan.wallEdgesOf(level.walls[0]!)[0]!.length).toBeLessThan(360)
+    expect(seatPlan.openingAt(level, p(300, 100), 360, 20)).toMatchObject({ opening: { at: 0, width: 360 } })
+    expect(planEdits.addOpening(level, 'w1', { edge: 0, at: 0, width: 360 })).not.toBeNull()
+  })
+})
+
 describe('one edge of a wall', () => {
   const room: Wall = {
     id: 'wall-1',
@@ -402,6 +447,58 @@ describe('one edge of a wall', () => {
 
   it('moves its far corner to a new length, the next edge following', () => {
     expect(planEdits.resizeWallEdge(planOf([room]), 'wall-1', 0, 600)?.walls[0]?.points[1]).toEqual({ x: 700, y: 100 })
+  })
+
+  it('gets exactly the length asked for the way it runs, no further than the plan goes', () => {
+    const lengthened = (points: PlanPoint[], length: number) =>
+      wallOf(planEdits.resizeWallEdge(planOf([{ id: 'w1', points, thickness: 15 }]), 'w1', 0, length)!, 'w1').points
+
+    expect(
+      lengthened(
+        [
+          { x: 200, y: 492.5 },
+          { x: 600, y: 492.5 },
+        ],
+        500,
+      ),
+    ).toEqual([
+      { x: 200, y: 492.5 },
+      { x: 700, y: 492.5 },
+    ])
+    expect(
+      lengthened(
+        [
+          { x: 155.3, y: 144.7 },
+          { x: 405.3, y: 394.7 },
+        ],
+        200,
+      )[1],
+    ).toEqual({ x: 296.72, y: 286.12 })
+    expect(
+      lengthened(
+        [
+          { x: 1180, y: 700 },
+          { x: 1280, y: 800 },
+        ],
+        900,
+      )[1],
+    ).toEqual({ x: 1308, y: 828 })
+  })
+
+  it('can be shortened where the plan ends before it does, and grows no further out', () => {
+    const out = planOf([
+      {
+        id: 'w1',
+        points: [
+          { x: 1400, y: 100 },
+          { x: 1700, y: 100 },
+        ],
+        thickness: 15,
+      },
+    ])
+
+    expect(wallOf(planEdits.resizeWallEdge(out, 'w1', 0, 200)!, 'w1').points[1]).toEqual({ x: 1600, y: 100 })
+    expect(planEdits.resizeWallEdge(out, 'w1', 0, 400)).toBeNull()
   })
 
   it('slides a door back onto a shorter edge, and refuses one too short for it', () => {

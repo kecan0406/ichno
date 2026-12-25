@@ -348,7 +348,7 @@ export function dragged<S extends string>(
       const total = next.constrain ? alongAxis(next.total) : next.total
       const axes = next.constrain ? { x: total.x !== 0, y: total.y !== 0 } : { x: true, y: true }
       const snapped = planGuides.snapMove(extent, total, targets, tolerance, axes)
-      const guided = { ...next, total: snapped.delta, constrain: false }
+      const guided = { ...next, total: snapped.delta }
 
       return { plan: planEdits.applyDrag(current, guided, movableIds, grid, snapped.exact), guides: snapped.guides }
     }

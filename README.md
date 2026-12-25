@@ -268,6 +268,20 @@ compose the parts yourself when you need something else — `SeatMap.Section`, `
 the editing ones (see Edit). A wall paints its band in ink, broken at its openings; each opening's box across the band
 is a `data-part="opening"` with its `data-role`, unpainted, for a class to draw a door or a window. `renderPlace` swaps one place's drawing while keeping the rest. Turned places keep their label level.
 
+**Round corners.** `wallRadius={30}` curves the walls round every corner where two runs of wall meet, and the floors of
+the rooms with them; nothing of it is stored. A curve takes a little of the room inside its corner. To keep it off what
+stands there, work the curves out yourself: a corner whose curve would cut into one of the objects you name stays
+square.
+
+```tsx
+const bends = seatPlan.wallBendsOf(plan, 30, plan.objects.filter(standsOnFloor)) // which objects count is yours to say
+
+<SeatMap.Content plan={plan} wallBends={bends} />
+```
+
+`seatPlan.wallOutlineOf(wall, bends.get(wall.id))` and `seatPlan.roomFloorOf(room, bends)` give the same shapes to a
+renderer of your own.
+
 **Styling.** Parts paint with presentation attributes that read the theme variables, so any class overrides them.
 State is on the element: `data-kind` (`place`, `fixture`, `label`, `wall`), `data-role`, `data-group`, `data-shape`,
 `data-status`, `data-selected`, `data-disabled`, `data-highlighted`, `data-dimmed`, `data-invalid`,
@@ -402,8 +416,8 @@ editor.getState().plan // the document, with the stage in it
 ```
 
 Tapping a grouped object selects its group; tapping it again selects the object alone (shift/⌘ adds to the
-selection). Dragging moves the selection with the snapping the commit will use — with Shift along one axis, with
-Alt a copy, leaving the original (`PlanDrag.copy`).
+selection). Dragging moves the selection with the snapping the commit will use — with Shift along one axis, the other
+staying as it is, off the grid too; with Alt a copy, leaving the original (`PlanDrag.copy`).
 Dragging empty floor draws a marquee that selects everything it touches, walls included; a selected section moves
 instead, with what stands in it — its places, every group holding one (whole) and the loose fixtures inside its
 outline — keeping its shape against the plan's edge. A wall drags as soon as it is pressed; a closed one carries what
@@ -588,7 +602,8 @@ Operations take object and group ids alike — a group acts as one. Moving, copy
   section numbering.
 - **Change:** `layoutGroup(groupId, boxes)` (grow, shrink or bend a row — members move onto the boxes, extra boxes
   get new places, surplus ones go from the end), `arrange(ids, boxes)`, `convert(ids, 'place' | 'fixture')` (book a
-  table whole), `rotateSelected(degrees)`, `moveSelected(delta)` (objects, groups, walls and sections), `alignSelected`,
+  table whole), `rotateSelected(degrees)`, `moveSelected(delta)` (objects, groups, walls and sections; an axis with no
+  `delta` stays as it is, off the grid too), `alignSelected`,
   `distributeSelected`, `label(ids, sequence)` with `labeling.numbers`, `labeling.letters({ skip: ['I'] })` or
   `labeling.custom`, `assign(ids, props)` and `assignSelected(props)` (shape, capacity, role, category or tags on
   many objects in one step — a group through its members, `undefined` clears an optional one, values the schema

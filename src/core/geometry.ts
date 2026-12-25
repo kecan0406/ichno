@@ -217,9 +217,20 @@ function roomsOf(plan: Pick<SeatPlan, 'walls'>): Room[] {
 }
 
 // Every corner where the plan's walls turn, curved by `radius` and keyed by wall id — see `WallBend`. Pass a wall's
-// list to `wallOutlineOf` and the map to `roomFloorOf` to draw them; `SeatMap.Content` does with `wallRadius`.
-function wallBendsOf(plan: Pick<SeatPlan, 'walls'>, radius: number): Map<string, WallBend[]> {
-  return wallBendsOfWalls(plan.walls, radius)
+// list to `wallOutlineOf` and the map to `roomFloorOf` to draw them; `SeatMap.Content` does with `wallRadius`. A curve
+// takes a little of the room inside its corner: name what stands by the walls in `standing`, and a corner whose curve
+// would cut into one of those objects (by more than OVERLAP_TOLERANCE) stays square. Which objects count is yours to
+// say — a poster hangs on a wall, a column stands in it. `SeatMap.Content` draws what you worked out with `wallBends`.
+function wallBendsOf(
+  plan: Pick<SeatPlan, 'walls'>,
+  radius: number,
+  standing: readonly PlanObject[] = [],
+): Map<string, WallBend[]> {
+  return wallBendsOfWalls(
+    plan.walls,
+    radius,
+    standing.map((object) => outlineOf(object, shapeOf(object), OVERLAP_TOLERANCE)),
+  )
 }
 
 // The innermost room around a point, or null outside every room. Pass the rooms when you have them already.

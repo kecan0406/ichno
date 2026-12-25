@@ -280,6 +280,19 @@ describe('planHandles.drag', () => {
     const vertex = planHandles.drag(planOf([]), { kind: 'section', id: 'A' }, 'vertex-2', { x: 40, y: 10 }, null, true)
     expect(vertex.sections[0]!.points[2]).toEqual({ x: 960, y: 690 })
   })
+
+  it('leaves the axis Shift holds a section corner on where it is, though it is off the grid', () => {
+    const points = [
+      { x: 0, y: 0 },
+      { x: 930, y: 0 },
+      { x: 930, y: 700 },
+      { x: 0, y: 700 },
+    ]
+
+    const plan = { ...planOf([]), sections: [{ id: 'A' as const, points }] }
+    const moved = planHandles.drag(plan, { kind: 'section', id: 'A' }, 'vertex-2', { x: 30, y: 5 }, snap, true)
+    expect(moved.sections[0]!.points[2]).toEqual({ x: 966, y: 700 })
+  })
 })
 
 describe('marquee', () => {

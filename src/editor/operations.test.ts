@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { seatPlan } from '../core/geometry'
 import { labeling } from '../core/labeling'
 import { layout } from '../core/layout'
-import type { Fixture, Place, PlanObject, PlanTemplate, SeatPlan } from '../core/types'
+import type { Fixture, Place, PlanObject, PlanPoint, PlanTemplate, SeatPlan } from '../core/types'
 import { planEdits } from './operations'
 
 type S = 'A' | 'B'
@@ -47,6 +47,9 @@ function withRow(base: SeatPlan<S> = planOf()) {
 const idsOf = (plan: SeatPlan<S>) => plan.objects.map((o) => o.id)
 
 const xs = (plan: SeatPlan<S>) => plan.objects.map((o) => o.x)
+
+// Both axes kept off the grid, as a guide keeps what it lines up.
+const HELD = { x: true, y: true }
 
 describe('labeling', () => {
   it('numbers from a start, with a step and in reverse', () => {
@@ -349,6 +352,45 @@ describe('planEdits — arranging', () => {
     expect(xs(moved)).toEqual(xs(rowed).map((x) => x + 23))
   })
 
+  it('leaves the axis Shift holds a move on where it is, though it is off the grid', () => {
+    const off = planOf([desk('A1', 7, 13)])
+    const drag = { target: { kind: 'place' as const, id: 'A1' }, phase: 'end' as const, total: { x: 92, y: 30 } }
+    const [moved] = planEdits.applyDrag(off, { ...drag, constrain: true }, [], { cell: 50 }).objects
+    expect(moved).toMatchObject({ x: 100, y: 13 })
+    // Without Shift both axes land on the grid, however little it goes along one.
+    const [free] = planEdits.applyDrag(off, { ...drag, total: { x: 92, y: 0 } }, [], { cell: 50 }).objects
+    expect(free).toMatchObject({ x: 100, y: 25 })
+  })
+
+  it('goes as far left and up as right and down when a move falls halfway between steps', () => {
+    const { plan: rowed } = withRow()
+    const rowAt = (x: number) => planEdits.move(rowed, ['row-1'], { x, y: 0 }, { cell: 40 }).objects[0]!.x
+    expect([rowAt(-10), rowAt(10)]).toEqual([6, 46])
+    const { sections } = planEdits.moveSection(planOf(), 'B', { x: -10, y: 0 }, { cell: 20 })
+    expect(sections[1]!.points[0]).toEqual({ x: 486, y: 0 })
+  })
+
+  it('keeps an object turned by quarters flush with the edge of the plan it moves along', () => {
+    for (const [w, h] of [
+      [88, 48],
+      [84, 104],
+      [172, 154],
+    ] as const) {
+      for (const rotation of [90, 180, 270]) {
+        // A quarter turn stands the box across itself — its sides come in, and its top and bottom go out, by this much.
+        const by = rotation === 180 ? 0 : (w - h) / 2
+
+        const moved = (x: number, y: number, delta: PlanPoint) =>
+          planEdits.move(planOf([desk('A1', x, y, { w, h, rotation })]), ['A1'], delta, { cell: 50 }, HELD).objects[0]!
+
+        expect(moved(0 - by, 300, { x: 0, y: 50 }).x).toBe(0 - by)
+        expect(moved(1012 - w + by, 300, { x: 0, y: 50 }).x).toBe(1012 - w + by)
+        expect(moved(400, by, { x: 50, y: 0 }).y).toBe(by)
+        expect(moved(400, 828 - h - by, { x: 50, y: 0 }).y).toBe(828 - h - by)
+      }
+    }
+  })
+
   it('keeps what moves inside the plan, and re-homes places to the section they land in', () => {
     const moved = planEdits.move(plan, ['A3'], { x: 900, y: 0 })
     const bounds = seatPlan.boundsOf(seatPlan.objectById(moved, 'A3')!)
@@ -472,6 +514,15 @@ describe('planEdits — templates', () => {
     expect(
       seatPlan.membersOf(inB.plan, 'row-2').flatMap((o) => (o.kind === 'place' ? [`${o.id} ${o.section}`] : [])),
     ).toEqual(['B1 B', 'B2 B', 'B3 B', 'B4 B'])
+  })
+
+  it('puts a copy of something turned back exactly where it stands, flush with the edge of the plan', () => {
+    for (const rotation of [90, 180, 270]) {
+      const x = rotation === 180 ? 0 : -20
+      const turned = planOf([desk('A1', x, 200, { h: 48, rotation })])
+      const { template, at } = planEdits.templateOf(turned, ['A1'])!
+      expect(planEdits.insertTemplate(turned, template, at)!.plan.objects[1]).toMatchObject({ x, y: 200, rotation })
+    }
   })
 
   it('holds the copy inside the plan, drops categories the plan lacks, and needs a section for places', () => {

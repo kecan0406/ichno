@@ -1,8 +1,8 @@
 import { seatPlan } from '../core/geometry'
 import { polygonContains, signedArea } from '../core/math'
 import type { PlanHandle, PlanObject, PlanPoint, SeatPlan, Wall, WallOpening } from '../core/types'
-import { distanceToEdge, isClosed, wallEdgesOf, wallOutlineOf } from '../core/walls'
-import { against, onLine, pushRange } from './edges'
+import { distanceToEdge, isClosed, lastStartOn, wallEdgesOf, wallOutlineOf } from '../core/walls'
+import { against, alongFrom, onLine, pushRange } from './edges'
 import type { Snap } from './operations'
 
 // Wall edits — adding walls and their openings, what a closed wall carries when it moves, and reshaping a wall from
@@ -123,7 +123,9 @@ export function addOpening<S extends string>(
   if (others.some((o) => o.edge === opening.edge && o.at < opening.at + opening.width && opening.at < o.at + o.width))
     return null
 
-  return withWall(plan, { ...wall, openings: [...others, { ...opening, at: Math.round(opening.at) }] })
+  const at = Math.min(Math.round(opening.at), lastStartOn(edge, opening.width))
+
+  return withWall(plan, { ...wall, openings: [...others, { ...opening, at }] })
 }
 
 // Takes an opening out of a wall, by its index in the wall's list.
@@ -263,14 +265,28 @@ export function dragWallHandle<S extends string>(
   const from = points[index]
 
   if (!from) return plan
-  const point = onPlan(plan, add(from, by), step)
+  const onGrid = onPlan(plan, add(from, by), step)
+
+  return withCornerAt(plan, wall, index, constrain ? alongFrom(from, by, onGrid) : onGrid, MERGE_PX * pixel)
+}
+
+// The plan with a wall's corner put at `point` — merged into its neighbour within `merge` of it, as long as the wall
+// keeps enough corners — and the walls joined to it following.
+function withCornerAt<S extends string>(
+  plan: SeatPlan<S>,
+  wall: Wall,
+  index: number,
+  point: PlanPoint,
+  merge: number,
+): SeatPlan<S> {
+  const { points } = wall
   const closed = isClosed(wall)
   const count = points.length
   const previous = closed || index > 0 ? points[(index - 1 + count) % count] : undefined
   const next = closed || index < count - 1 ? points[(index + 1) % count] : undefined
 
   const near = (other: PlanPoint | undefined) =>
-    other !== undefined && Math.hypot(other.x - point.x, other.y - point.y) <= MERGE_PX * pixel
+    other !== undefined && Math.hypot(other.x - point.x, other.y - point.y) <= merge
 
   if (count > (closed ? 3 : 2) && (near(previous) || near(next))) {
     return withWall(plan, fitted(withoutVertex(wall, index)))
@@ -306,7 +322,9 @@ function pushedEdge<S extends string>(
   if (push > high) push -= step
 
   if (push < low) push += step
-  const d = { x: Math.round(across.x * push), y: Math.round(across.y * push) }
+  // What is carried moves by whole units, and so does a slanted edge; a level one goes right onto its line.
+  const whole = { x: Math.round(across.x * push), y: Math.round(across.y * push) }
+  const d = level ? { x: across.x * push, y: across.y * push } : whole
 
   if (d.x === 0 && d.y === 0) return plan
   const reach = wall.thickness / 2 + TOUCH
@@ -319,7 +337,9 @@ function pushedEdge<S extends string>(
 
   const moved = fitted({
     ...wall,
-    points: points.map((p, i) => (i === index || i === next ? { x: p.x + d.x, y: p.y + d.y } : p)),
+    points: points.map((p, i) =>
+      i === index || i === next ? { x: hundredth(p.x + d.x), y: hundredth(p.y + d.y) } : p,
+    ),
   })
 
   const pushed = withWall(plan, moved)
@@ -327,7 +347,10 @@ function pushedEdge<S extends string>(
   return joined(
     carried.size === 0
       ? pushed
-      : { ...pushed, objects: pushed.objects.map((o) => (carried.has(o) ? seatPlan.translate(o, d.x, d.y) : o)) },
+      : {
+          ...pushed,
+          objects: pushed.objects.map((o) => (carried.has(o) ? seatPlan.translate(o, whole.x, whole.y) : o)),
+        },
     wall,
     moved,
   )
@@ -412,9 +435,9 @@ export function removeWallEdge<S extends string>(plan: SeatPlan<S>, id: string, 
   return wall && runs ? replacedWall(plan, wall, runs).plan : null
 }
 
-// The plan with one edge of a wall made `length` long — its far corner moved along the edge, the next edge and the
-// walls joined there following as when that corner is dragged. null when the wall or the edge is missing, the length
-// is under a unit, or a door would no longer fit.
+// The plan with one edge of a wall made `length` long — its far corner moved along the edge, to a hundredth of a unit and
+// no further than the plan goes, the next edge and the walls joined there following as when that corner is dragged. null
+// when the wall or the edge is missing, the length is under a unit, or a door would no longer fit.
 export function resizeWallEdge<S extends string>(
   plan: SeatPlan<S>,
   id: string,
@@ -425,11 +448,18 @@ export function resizeWallEdge<S extends string>(
   const target = wall ? wallEdgesOf(wall)[edge] : undefined
 
   if (!wall || !target || target.length === 0 || length < 1) return null
-  const to = { x: hundredth(target.a.x + target.along.x * length), y: hundredth(target.a.y + target.along.y * length) }
-  const total = { x: to.x - target.b.x, y: to.y - target.b.y }
 
-  if (total.x === 0 && total.y === 0) return null
-  const next = dragWallHandle(plan, id, `vertex-${(edge + 1) % wall.points.length}`, total, null, false, 0, false)
+  const room = Math.min(
+    spanFrom(target.a.x, target.along.x, plan.width),
+    spanFrom(target.a.y, target.along.y, plan.height),
+  )
+
+  // An edge past the plan's already is not pulled back in — it only grows no longer.
+  const reach = Math.min(length, Math.max(room, target.length))
+  const to = { x: hundredth(target.a.x + target.along.x * reach), y: hundredth(target.a.y + target.along.y * reach) }
+
+  if (samePoint(to, target.b)) return null
+  const next = withCornerAt(plan, wall, (edge + 1) % wall.points.length, to, 0)
   const moved = seatPlan.wallOf(next, id)
 
   return moved && next !== plan && (moved.openings?.length ?? 0) === (wall.openings?.length ?? 0) ? next : null
@@ -630,8 +660,11 @@ function withStations(wall: Wall, stations: readonly Stationed[]): Wall {
       (edge, k) => o.start >= starts[k]! - EPSILON && o.start + o.width <= starts[k]! + edge.length + 0.5,
     )
 
-    if (i < 0) return []
-    const opening: WallOpening = { edge: i, at: Math.max(0, Math.round(o.start - starts[i]!)), width: o.width }
+    const last = i < 0 ? -1 : lastStartOn(edges[i]!, o.width)
+
+    if (last < 0) return []
+    const at = Math.min(last, Math.max(0, Math.round(o.start - starts[i]!)))
+    const opening: WallOpening = { edge: i, at, width: o.width }
 
     if (o.role) opening.role = o.role
 
@@ -678,9 +711,10 @@ export function fitted(wall: Wall): Wall {
 
   const openings = wall.openings.flatMap((o) => {
     const edge = edges[o.edge]
+    const last = edge ? lastStartOn(edge, o.width) : -1
 
-    if (!edge || edge.length < o.width) return []
-    const at = Math.max(0, Math.min(Math.round(o.at), Math.floor(edge.length - o.width)))
+    if (last < 0) return []
+    const at = Math.min(last, Math.max(0, Math.round(o.at)))
 
     return [at === o.at ? o : { ...o, at }]
   })
@@ -700,6 +734,13 @@ function onPlan(plan: Pick<SeatPlan, 'width' | 'height'>, point: PlanPoint, step
     x: Math.min(Math.floor(plan.width / step) * step, Math.max(0, roundTo(point.x, step))),
     y: Math.min(Math.floor(plan.height / step) * step, Math.max(0, roundTo(point.y, step))),
   }
+}
+
+// How far a line starting at `start` and going `way` a unit stays within [0, extent].
+function spanFrom(start: number, way: number, extent: number): number {
+  if (Math.abs(way) < EPSILON) return Infinity
+
+  return way > 0 ? (extent - start) / way : -start / way
 }
 
 function alongAxisOf(delta: PlanPoint): PlanPoint {
