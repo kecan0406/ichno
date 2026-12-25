@@ -268,19 +268,21 @@ compose the parts yourself when you need something else — `SeatMap.Section`, `
 the editing ones (see Edit). A wall paints its band in ink, broken at its openings; each opening's box across the band
 is a `data-part="opening"` with its `data-role`, unpainted, for a class to draw a door or a window. `renderPlace` swaps one place's drawing while keeping the rest. Turned places keep their label level.
 
-**Round corners.** `wallRadius={30}` curves the walls round every corner where two runs of wall meet, and the floors of
-the rooms with them; nothing of it is stored. A curve takes a little of the room inside its corner. To keep it off what
-stands there, work the curves out yourself: a corner whose curve would cut into one of the objects you name stays
-square.
+**How walls meet.** Walls of different thickness meet without a step, and a wall ending against another does not show on
+its other side. `wallRadius={30}` curves the walls round every corner where two runs of wall meet, and the floors of the
+rooms with them; nothing of it is stored. Where another wall ends close to a corner the curve starts only past it. A curve
+takes a little of the room inside its corner. To keep it off what stands there, work the joins out yourself: a corner whose
+curve would cut into one of the objects you name stays square.
 
 ```tsx
-const bends = seatPlan.wallBendsOf(plan, 30, plan.objects.filter(standsOnFloor)) // which objects count is yours to say
+const joins = seatPlan.wallJoinsOf(plan, 30, plan.objects.filter(standsOnFloor)) // which objects count is yours to say
 
-<SeatMap.Content plan={plan} wallBends={bends} />
+<SeatMap.Content plan={plan} wallJoins={joins} />
 ```
 
-`seatPlan.wallOutlineOf(wall, bends.get(wall.id))` and `seatPlan.roomFloorOf(room, bends)` give the same shapes to a
-renderer of your own.
+`seatPlan.wallOutlineOf(wall, joins.get(wall.id))` and `seatPlan.roomFloorOf(room, joins)` give the same shapes to a
+renderer of your own. One that builds the walls up in 3D reads the joins themselves: each `WallJoin` has the wall's centre
+line (`arc`) and its two faces (`left`, `right`) from where the wall stops being straight.
 
 **Styling.** Parts paint with presentation attributes that read the theme variables, so any class overrides them.
 State is on the element: `data-kind` (`place`, `fixture`, `label`, `wall`), `data-role`, `data-group`, `data-shape`,

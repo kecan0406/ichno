@@ -15,7 +15,7 @@ import type {
   Wall,
 } from '../core/types'
 import { planView, type PlanView } from '../core/view'
-import type { WallBend } from '../core/walls'
+import type { WallJoin } from '../core/walls'
 import { FONT_VAR, NUMBER_FONT_VAR, cssVar } from '../theme/vars'
 
 // Headless SVG parts — each renders plain SVG with `data-*` state and `data-part` names, painted with
@@ -85,13 +85,13 @@ export function SectionPart({ section, label, ...rest }: SectionProps) {
   )
 }
 
-// `bends`: the wall's curved corners (`seatPlan.wallBendsOf`), none to draw it sharp.
-type WallProps = GProps & { wall: Wall; selected?: boolean; bends?: readonly WallBend[] }
+// `joins`: how the wall meets the others (its list in `seatPlan.wallJoinsOf`), none to draw it on its own.
+type WallProps = GProps & { wall: Wall; selected?: boolean; joins?: readonly WallJoin[] }
 
 // One wall — its band in ink, broken where its openings are, each opening's box across the band (`data-part="opening"`,
 // its role as `data-role`) left unpainted so a class can draw a door or a window there. Tapping the band selects the
 // wall.
-export function WallPart({ wall, selected, bends, ...rest }: WallProps) {
+export function WallPart({ wall, selected, joins, ...rest }: WallProps) {
   return (
     <g
       data-ichno-wall={wall.id}
@@ -100,7 +100,7 @@ export function WallPart({ wall, selected, bends, ...rest }: WallProps) {
       data-selected={selected ? '' : undefined}
       {...rest}
     >
-      <path data-part="shape" d={pathOf(seatPlan.wallOutlineOf(wall, bends))} fill={cssVar('ink')} fillRule="nonzero" />
+      <path data-part="shape" d={pathOf(seatPlan.wallOutlineOf(wall, joins))} fill={cssVar('ink')} fillRule="nonzero" />
       {seatPlan.openingsOf(wall).map((shape) => (
         <polygon
           key={shape.index}

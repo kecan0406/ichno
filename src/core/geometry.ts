@@ -36,14 +36,14 @@ import {
   roomAt as roomAtOf,
   roomFloorOf,
   roomsOf as roomsOfWalls,
-  wallBendsOf as wallBendsOfWalls,
   wallBoundsOf,
   wallEdgeAt,
   wallEdgesOf,
+  wallJoinsOf as wallJoinsOfWalls,
   wallOutlineOf,
   wallsBoundsOf,
   type OpeningShape,
-  type WallBend,
+  type WallJoin,
 } from './walls'
 
 // Seat plan geometry — zod-free so client bundles (seat pickers, viewers) never pull the schema in.
@@ -99,7 +99,7 @@ export const seatPlan = {
   wallEdgesOf,
   wallEdgeAt,
   wallOutlineOf,
-  wallBendsOf,
+  wallJoinsOf,
   wallBoundsOf,
   wallsInRect,
   openingsOf,
@@ -216,17 +216,19 @@ function roomsOf(plan: Pick<SeatPlan, 'walls'>): Room[] {
   return roomsOfWalls(plan.walls)
 }
 
-// Every corner where the plan's walls turn, curved by `radius` and keyed by wall id — see `WallBend`. Pass a wall's
-// list to `wallOutlineOf` and the map to `roomFloorOf` to draw them; `SeatMap.Content` does with `wallRadius`. A curve
-// takes a little of the room inside its corner: name what stands by the walls in `standing`, and a corner whose curve
-// would cut into one of those objects (by more than OVERLAP_TOLERANCE) stays square. Which objects count is yours to
-// say — a poster hangs on a wall, a column stands in it. `SeatMap.Content` draws what you worked out with `wallBends`.
-function wallBendsOf(
+// How the plan's walls meet, keyed by wall id — see `WallJoin`: walls of different thickness without a step between them,
+// an end without a tick behind the wall it runs into, and corners curved by `radius` — by less where another wall ends
+// close to one. Pass a wall's list to `wallOutlineOf` and the map to `roomFloorOf` to draw them; `SeatMap.Content` does
+// with `wallRadius`. A curve takes a little of the room inside its corner: name what stands by the walls in `standing`,
+// and a corner whose curve would cut into one of those objects (by more than OVERLAP_TOLERANCE) stays square. Which
+// objects count is yours to say — a poster hangs on a wall, a column stands in it. `SeatMap.Content` draws what you
+// worked out with `wallJoins`.
+function wallJoinsOf(
   plan: Pick<SeatPlan, 'walls'>,
-  radius: number,
+  radius = 0,
   standing: readonly PlanObject[] = [],
-): Map<string, WallBend[]> {
-  return wallBendsOfWalls(
+): Map<string, WallJoin[]> {
+  return wallJoinsOfWalls(
     plan.walls,
     radius,
     standing.map((object) => outlineOf(object, shapeOf(object), OVERLAP_TOLERANCE)),

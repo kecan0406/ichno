@@ -4,6 +4,27 @@ All notable changes to this package. Versions follow semver; before 1.0 a breaki
 
 ## Unreleased
 
+Breaking — `seatPlan.wallBendsOf` is `seatPlan.wallJoinsOf`, and tells how walls meet wherever they do, not only where they
+curve. `WallBend` is `WallJoin`, `SeatMap.Content`'s `wallBends` is `wallJoins` and `SeatMap.Wall`'s `bends` is `joins`.
+A renderer that only hands them on renames them; one that reads them itself also draws the two new kinds below. The
+points of a join are read-only.
+
+- Walls of different thickness meet without a step. Along a curve each face is a curve of its own from the one wall's to
+  the other's, where the band changed thickness halfway; at a square corner the faces run on until they cross, where each
+  wall ran half its own thickness past the corner and the thicker one stuck out.
+- A wall ending against another's side, or where three or more meet, stops a hair inside that wall's far face. A thicker
+  wall, or one coming in at a slant, showed on the other side; one as thick had its end in one plane with that face.
+- A curve leaves the ends of other walls alone, as it does what stands by the walls: one that ends in the corner's straight
+  walls and would show outside the curve, or lose touch with it, has the curve start past it — or, with no room for that,
+  the corner stay square. Such an end stuck out, or hung in the air beside the corner.
+- A curve ends square on the door beside it, and leaves no hole inside a sharp corner between walls of different thickness.
+- `seatPlan.roomFloorOf` leaves the map it is given as it is. It turned the points of some curves round in place, so a plan
+  drawn again from the same map had a wall run on straight to the middle of its corner.
+- `WallJoin` has the wall's two faces, `left` and `right`, a point of each for every point of `arc`, and `curved`. New are a
+  square corner two walls' ends make (`curved: false`) and `part: 'end'`, a wall's own end stopped by a wall it runs into.
+- `wallJoinsOf` needs no radius: without one corners stay square and walls meet as cleanly, as `SeatMap.Content` now draws
+  them without `wallRadius`.
+
 ## 0.4.2 — 2026-12-25
 
 - A curved wall corner keeps clear of what stands in it: `seatPlan.wallBendsOf(plan, radius, standing)` takes the

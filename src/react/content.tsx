@@ -1,7 +1,7 @@
 import { Fragment, memo, type ReactNode } from 'react'
 import { groupLabelFont, seatPlan } from '../core/geometry'
 import type { Fixture, Group, Place, PlanRect, SeatPlan, Section } from '../core/types'
-import type { WallBend } from '../core/walls'
+import type { WallJoin } from '../core/walls'
 import {
   FixturePart,
   LabelPart,
@@ -41,13 +41,13 @@ type ContentProps<S extends string> = {
   scale?: number
   minLabelPx?: number
   // Curve the walls round every corner where two runs meet — inside one wall or where two walls' ends touch — over
-  // this much wall on either side (plan units; a right angle's radius), the rooms' floors with them. None or 0 draws
-  // corners sharp.
+  // this much wall on either side (plan units; a right angle's radius), the rooms' floors with them. None or 0 leaves
+  // corners square.
   wallRadius?: number
-  // The curves themselves, instead of `wallRadius` — `seatPlan.wallBendsOf`, when a corner is to stay square where
-  // something stands in it, or when several layers draw parts of one plan. Hand over the same map while it says the
-  // same, as with every other prop, and nothing is redrawn for it.
-  wallBends?: ReadonlyMap<string, readonly WallBend[]>
+  // How the walls meet, worked out by you instead of from `wallRadius` — `seatPlan.wallJoinsOf`, when a corner is to stay
+  // square where something stands in it, or when several layers draw parts of one plan. Hand over the same map while it
+  // says the same, as with every other prop, and nothing is redrawn for it.
+  wallJoins?: ReadonlyMap<string, readonly WallJoin[]>
 }
 
 // The whole plan in drawing order — sections, the floors of the rooms the walls close, the walls, then every object
@@ -75,7 +75,7 @@ function ContentOf<S extends string>({
   scale,
   minLabelPx = MIN_LABEL_PX,
   wallRadius = 0,
-  wallBends,
+  wallJoins,
 }: ContentProps<S>) {
   const readable = (fontSize: number) => scale === undefined || fontSize * scale >= minLabelPx
   const selectedSet = new Set(selected)
@@ -85,7 +85,7 @@ function ContentOf<S extends string>({
   const invalidSet = new Set(invalid)
   const groups = new Map(plan.groups.map((group) => [group.id, group]))
   const labeled = seatPlan.showsSectionLabels(plan)
-  const bends = wallBends ?? seatPlan.wallBendsOf(plan, wallRadius)
+  const joins = wallJoins ?? seatPlan.wallJoinsOf(plan, wallRadius)
 
   return (
     <>
@@ -97,11 +97,11 @@ function ContentOf<S extends string>({
         />
       ))}
       {seatPlan.roomsOf(plan).map((room, i) => (
-        <RoomPart key={i} room={{ ...room, points: seatPlan.roomFloorOf(room, bends) }} />
+        <RoomPart key={i} room={{ ...room, points: seatPlan.roomFloorOf(room, joins) }} />
       ))}
       {plan.walls.map((wall) =>
         region && !intersects(seatPlan.wallBoundsOf(wall), region) ? null : (
-          <WallPart key={wall.id} wall={wall} selected={selectedSet.has(wall.id)} bends={bends.get(wall.id)} />
+          <WallPart key={wall.id} wall={wall} selected={selectedSet.has(wall.id)} joins={joins.get(wall.id)} />
         ),
       )}
       {plan.objects.map((object) => {
